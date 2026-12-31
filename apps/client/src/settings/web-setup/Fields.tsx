@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { ExternalLink } from "lucide-react";
+import { CopyBlock as CopyValue } from "../../components/CopyBlock.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { Radio } from "../../components/ui/native-fields.tsx";
@@ -10,44 +11,40 @@ import {
   type WebSetupHost,
   type WebSetupTailscaleStatus,
 } from "../../native.ts";
-import { ErrorMessage, type Translate } from "../shared.tsx";
+import type { Translate } from "../shared.tsx";
 
-export function CopyValue({
-  value,
-  label,
+export { CopyValue };
+
+export function WebUiGuide({
+  language,
+  section,
   t,
-  children,
 }: {
-  value: string;
-  label: string;
+  language: string;
+  section: "install" | "update";
   t: Translate;
-  children?: ReactNode;
 }) {
-  const [result, setResult] = useState<{ value: string; ok: boolean }>();
-  const current = result?.value === value ? result : undefined;
+  const ja = language.toLowerCase().startsWith("ja");
+  const guide =
+    "https://github.com/ioriapp/iori/blob/main/guides/self-hosted-webui";
+  const anchor =
+    section === "install"
+      ? ja
+        ? "1-tailscale-serve-で-https-を設定する"
+        : "1-set-up-https-with-tailscale-serve"
+      : ja
+        ? "iori-web-を更新する"
+        : "update-iori-web";
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <code className="min-w-0 flex-1 basis-52 select-text font-mono text-sm wrap-anywhere mobile:basis-full">
-        {value}
-      </code>
-      <Button
-        variant="outline"
-        onClick={() => {
-          void native.clipboardWrite(value).then(
-            () => setResult({ value, ok: true }),
-            () => setResult({ value, ok: false }),
-          );
-        }}
-      >
-        {t(current?.ok ? "Copied" : label)}
-      </Button>
-      {children}
-      {current && !current.ok && (
-        <ErrorMessage
-          message={t("Could not copy. Select the text and copy it.")}
-        />
-      )}
-    </div>
+    <Button
+      variant="outline"
+      onClick={() =>
+        void native.openUrl(`${guide}${ja ? ".ja" : ""}.md#${anchor}`)
+      }
+    >
+      {t("Open guide")}
+      <ExternalLink aria-hidden="true" />
+    </Button>
   );
 }
 
@@ -148,21 +145,15 @@ export function ReverseProxy({
 }
 
 export function LocalHostAccess({
-  installing = false,
   host,
   t,
 }: {
-  installing?: boolean;
   host: WebSetupHost & { connectionScope?: string };
   t: Translate;
 }) {
   return (
     <>
-      {t(
-        installing
-          ? invitationWarning
-          : "Every browser registered with this WebUI can control this Host.",
-      )}
+      {t("Every browser registered with this WebUI can control this Host.")}
       {host.connectionScope === "loopback" && (
         <span className="block">
           {t(

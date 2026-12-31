@@ -10,7 +10,7 @@ import {
   CollapsibleTrigger,
 } from "../components/ui/collapsible.tsx";
 import { Button } from "../components/ui/button.tsx";
-import { Input } from "../components/ui/input.tsx";
+import { CopyBlock } from "../components/CopyBlock.tsx";
 import { Progress } from "../components/ui/progress.tsx";
 import { Spinner } from "../components/ui/spinner.tsx";
 import { useUiTranslation } from "../components/use-ui-translation.ts";
@@ -23,7 +23,6 @@ import {
 } from "../components/ui/select.tsx";
 import { FieldRow, LoadRecovery } from "../components/page-layout.tsx";
 import { AsyncState } from "../components/AsyncState.tsx";
-import { native } from "../native.ts";
 import {
   previewCapacity,
   previewErrorMessage,
@@ -109,7 +108,9 @@ export function InstallProgress({
   return (
     <div className="@container flex w-full flex-col gap-3">
       <div className="flex min-h-5 flex-wrap items-center justify-between gap-1">
-        <strong>{status.browserName ?? "Chrome for Testing"}</strong>
+        <span className="font-semibold text-foreground">
+          {status.browserName ?? "Chrome for Testing"}
+        </span>
         <span className="min-h-lh font-mono text-xs tabular-nums @max-[19rem]:w-full">
           {done !== undefined && previewCapacity(done)}
           {done !== undefined && total ? " / " + previewCapacity(total) : ""}
@@ -204,7 +205,6 @@ export function LaunchError({
   const status = preview.status!;
   const diagnostics = status.diagnostics;
   const command = diagnostics?.suggestedCommand;
-  const [copied, setCopied] = useState<string>();
   const reinstall =
     diagnostics &&
     ["download_failed", "disk_full", "verification_failed"].includes(
@@ -216,11 +216,11 @@ export function LaunchError({
       onOpenChange={setChoosing}
       className="flex min-w-0 flex-col gap-2 wrap-anywhere"
     >
-      <strong>
+      <p className="font-semibold text-foreground">
         {reinstall
           ? "Chrome for Testing"
           : (status.browserName ?? status.browserPath ?? "Chrome for Testing")}
-      </strong>
+      </p>
       <div role="alert" className="text-status-failed-text">
         {previewErrorMessage(s, diagnostics?.kind ?? "launch_failed")}
       </div>
@@ -229,27 +229,13 @@ export function LaunchError({
         <code>{diagnostics.missingLibraries.join(", ")}</code>
       ) : null}
       {command && (
-        <div className="flex items-center gap-2">
-          <Input
-            className="font-mono"
-            value={command}
-            readOnly
-            aria-label={s.missingLibraries}
-            onFocus={(e) => e.currentTarget.select()}
-          />
-          <Button
-            variant="outline"
-            disabled={!preview.connected}
-            onClick={() =>
-              void native.clipboardWrite(command).then(
-                () => setCopied(command),
-                () => setCopied(undefined),
-              )
-            }
-          >
-            {copied === command ? s.copied : s.copy}
-          </Button>
-        </div>
+        <CopyBlock
+          value={command}
+          label="Copy"
+          valueLabel={s.missingLibraries}
+          disabled={!preview.connected}
+          t={t}
+        />
       )}
       <div className="flex flex-wrap gap-2">
         <Button
@@ -342,7 +328,7 @@ export function BrowserPreviewSetupCard({
             )}
             {status?.state === "not_installed" && choice && (
               <div className="border-y py-3">
-                <strong>{choice.name}</strong>
+                <p className="font-semibold text-foreground">{choice.name}</p>
                 <p className="text-xs text-muted-foreground">
                   {choice.description}
                 </p>

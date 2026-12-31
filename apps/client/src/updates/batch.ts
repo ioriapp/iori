@@ -17,6 +17,7 @@ import {
   downloadUpdate,
   installUpdate,
 } from "./controller.ts";
+import { localHostChannel, setLocalHostChannel } from "./releases.ts";
 import {
   needsStop,
   clearWebUiFailure,
@@ -197,6 +198,23 @@ async function executeBatch(plans: Prepared[], bulk: boolean) {
         );
         if (!changed) {
           const result = await waitForHostUpdate(key);
+          // Persist a locally selected or auto-followed prerelease channel once
+          // a pre-0.1.207 Host upgrades to a version that supports it.
+          const desired =
+            !host.updateChannel && item.channel === "prerelease"
+              ? "prerelease"
+              : localHostChannel(key);
+          if (desired && result?.phase === "succeeded") {
+            const saved = await connection
+              .requestHost(key, "host.update.channel.set", { channel: desired })
+              .catch(() => null);
+            if (saved?.ok) {
+              connection.updateHostInfo(key, {
+                updateChannel: saved.result.channel,
+              });
+              setLocalHostChannel(key, undefined);
+            }
+          }
           if (
             item.source &&
             item.updateWeb &&
@@ -279,7 +297,22 @@ export async function changeChannel(item: Item, channel: UpdateChannel) {
         "host.update.channel.set",
         { channel },
       );
-      if (!result?.ok) throw new Error();
+      if (!result?.ok) {
+        // Pre-0.1.207 Hosts do not implement host.update.channel.set yet. Keep
+        // the selection locally so the user can still update the Host to a
+        // newer version, then persist it on the Host right after upgrade.
+        const code = result?.error.code;
+        if (
+          host.updateChannel === undefined &&
+          (code === "unsupported" || code === "invalid_request")
+        ) {
+          setLocalHostChannel(key, channel);
+          await checkUpdate(true);
+          return;
+        }
+        throw new Error();
+      }
+      setLocalHostChannel(key, undefined);
       connection.updateHostInfo(key, { updateChannel: result.result.channel });
     } else acceptWebStatus(await webUpdates.channel(channel));
     await checkUpdate(true);

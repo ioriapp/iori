@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import {
   lstat,
@@ -17,11 +18,13 @@ import {
   parsePreviousArgs,
   selectPreviousRelease,
 } from "./previous-release.mjs";
+import { checkTranslations } from "../wording/check-i18n.mjs";
 
 export const acceptanceScenarios = [
   "terminal-daemon-upgrade",
   "host-update",
   "ui-smoke",
+  "previous-host-ui",
   "host-uninstall",
   "windows-host",
   "windows-client",
@@ -72,7 +75,9 @@ async function runAcceptanceChecks(
               cwd: checkCwd,
               env: {
                 ...childEnv,
-                ...check.env,
+                ...(typeof check.env === "function"
+                  ? check.env(evidence)
+                  : check.env),
                 IORI_VERIFICATION_EVIDENCE_ROOT: evidence,
                 IORI_UI_RUN: path.relative(
                   path.join(checkCwd, ".local/evidence/ui"),
@@ -143,6 +148,47 @@ export async function previousRelease(
 // Kept for the standalone android.mjs build only.
 export const previousAndroidRelease = previousRelease;
 
+export async function reportWording(
+  cwd,
+  tag,
+  executionEvidence,
+  fetcher = fetch,
+) {
+  let before;
+  try {
+    before = execFileSync(
+      "git",
+      ["show", `refs/tags/${tag}:apps/client/src/i18n.ts`],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+  } catch {
+    const source = new URL(releaseSource);
+    const [owner, repo] = source.pathname.split("/").filter(Boolean);
+    const response = await fetcher(
+      `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(tag)}/apps/client/src/i18n.ts`,
+    );
+    if (!response.ok) {
+      throw new Error(
+        `${tag} の画面文言の取得に失敗しました: HTTP ${response.status}`,
+      );
+    }
+    before = await response.text();
+  }
+  const [after, glossary] = await Promise.all([
+    readFile(path.join(cwd, "apps/client/src/i18n.ts"), "utf8"),
+    readFile(path.join(cwd, "docs/design/wording.md"), "utf8"),
+  ]);
+  const { entries, errors } = checkTranslations(before, after, glossary);
+  const report = entries.length ? `${entries.join("\n")}\n` : "";
+  console.log(`[release] wording diff since ${tag}: ${entries.length} entries`);
+  if (report) process.stdout.write(report);
+  await writeFile(path.join(executionEvidence, "wording-diff.txt"), report);
+  if (errors.length) {
+    for (const error of errors) console.error(error);
+    throw new Error(`${tag} からの画面文言の検査に失敗しました`);
+  }
+}
+
 export async function acceptance(
   cwd,
   archive,
@@ -174,6 +220,7 @@ export async function acceptance(
     if (!previous)
       throw new Error("更新互換の確認に必要な前のReleaseがありません");
     console.log(`[release] acceptance previous=${previous.tag_name}`);
+    await reportWording(cwd, previous.tag_name, executionEvidence);
     const download = await fetch(
       `${releaseSource}/download/${encodeURIComponent(previous.tag_name)}/iori-host-linux-x64.tar.gz`,
     );
@@ -185,6 +232,14 @@ export async function acceptance(
     await mkdir(previousHost);
     await command("tar", ["-xzf", previousArchive, "-C", previousHost]);
     const childEnv = cleanChildEnv(env);
+    const uiTest = [
+      process.execPath,
+      "node_modules/@playwright/test/cli.js",
+      "test",
+      "--config=e2e/ui/playwright.config.ts",
+      "--project=desktop",
+      "--retries=0",
+    ];
     const checks = [
       {
         name: "terminal-daemon-upgrade",
@@ -213,17 +268,20 @@ export async function acceptance(
       {
         name: "ui-smoke",
         args: [
-          process.execPath,
-          "node_modules/@playwright/test/cli.js",
-          "test",
-          "--config=e2e/ui/playwright.config.ts",
-          "--project=desktop",
+          ...uiTest,
           "--workers=2",
-          "--retries=0",
           "register-first-agent.spec.ts",
           "terminal-input-resize.spec.ts",
         ],
         env: { IORI_UI_HOST_DISTRIBUTION: host },
+      },
+      {
+        name: "previous-host-ui",
+        args: [...uiTest, "previous-host-compat.spec.ts"],
+        env: (evidence) => ({
+          IORI_UI_HOST_DISTRIBUTION: previousHost,
+          IORI_PREVIOUS_HOST_SCREENSHOT_DIR: evidence,
+        }),
       },
     ];
     await runAcceptanceChecks(

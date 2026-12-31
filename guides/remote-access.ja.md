@@ -7,22 +7,22 @@
 AndroidやiPhoneでは[セルフホスト WebUI](self-hosted-webui.ja.md)を使います。自宅のHostがWindows・Linux・macOS（Apple Silicon）のどれでも、外出先から接続するのはWebUIサーバー（`iori-web`）です。インターネットに直接公開しないでください。
 
 1. WebUIを動かすPCまたはサーバーとスマートフォンに[Tailscale](https://tailscale.com/download)をインストールし、同じネットワーク（tailnet）に接続します。
-2. Windows・Linux・macOSのPCアプリで「設定」→「モバイルとWebUI」を開き、[インストール先を選びます](self-hosted-webui.ja.md#インストール先を選ぶ)。
-   - **ノートPCを閉じたあとも使う場合**は、先に[常時起動のサーバーにHostをインストール](getting-started.ja.md#pc-アプリから-ssh-でインストールする)し、そのHostを選びます。
-   - **手元のPCを起動したまま使う場合**は、そのPCのHostを選びます。PCアプリを閉じてもWebUIは動作しますが、PCのスリープ中や電源オフの間は接続できません。
+2. Windows・Linux・macOSのiori Clientで「設定」→「モバイルとWebUI」を開き、[インストール先を選びます](self-hosted-webui.ja.md#インストール先を選ぶ)。
+   - **ノートPCを閉じたあとも使う場合**は、先に[常時起動のサーバーにHostをインストール](getting-started.ja.md#iori-clientから-ssh-でインストールする)し、そのHostを選びます。
+   - **手元のPCを起動したまま使う場合**は、そのPCのHostを選びます。Clientを閉じてもWebUIは動作しますが、PCのスリープ中や電源オフの間は接続できません。
 
    「Tailscale Serve（おすすめ）」を選び、WebUIを動かすマシンで[常時転送](self-hosted-webui.ja.md#1-tailscale-serve-で-https-を設定する)を設定します。必要なら同じマシンのHostを追加する項目にチェックを入れ、「インストールして招待」を選びます。
 
-   Linux ARM64やDockerを使う場合は、PCアプリでのセットアップの代わりに[常時転送を設定](self-hosted-webui.ja.md#1-tailscale-serve-で-https-を設定する)し、[Docker Compose](self-hosted-webui.ja.md#docker-compose)で起動し、[ブラウザの招待を発行](self-hosted-webui.ja.md#最初のブラウザを登録する)します。
+   Linux ARM64やDockerを使う場合は、Clientでのセットアップの代わりに[常時転送を設定](self-hosted-webui.ja.md#1-tailscale-serve-で-https-を設定する)し、[Docker Compose](self-hosted-webui.ja.md#docker-compose)で起動し、[ブラウザの招待を発行](self-hosted-webui.ja.md#最初のブラウザを登録する)します。
 
 3. スマートフォンのカメラで[招待用のQRコード](self-hosted-webui.ja.md#3-ブラウザを登録する)を1回読み取り、招待リンクをiPhoneのSafariまたはAndroidのChromeで開きます。デバイス名を入力してブラウザを登録します。iPhoneで通知を受け取る場合は、登録後にSafariで「共有」→「ホーム画面に追加」を選び、「ウェブアプリとして開く」が表示されたらオンにして「追加」をタップします。ホーム画面からioriを開きます。まだHostを追加していない場合は[Hostを追加](self-hosted-webui.ja.md#4-host-を追加する)します。
 4. 外出先ではTailscaleに接続し、WebUIのURLまたはホーム画面のアイコンから開きます。開けない場合は、VPNのアクセス制御とWebUIのURLを確認します。`iroh-relay` はブラウザからのHTTPS通信を中継しません。
 
 [プッシュ通知](self-hosted-webui.ja.md#プッシュ通知)を有効にすると、WebUIを閉じている間も通知が届きます。通知から会話を開くにはWebUIへの接続が必要です。APKの配布は終了しました。Androidアプリをお使いの方は[移行手順](self-hosted-webui.ja.md#android-アプリから移行する)を参照してください。
 
-## PC アプリから VPN を使う
+## iori Clientから VPN を使う
 
-手元のPCアプリからHostへ直接接続する場合は、両方のマシンで[Tailscale](https://tailscale.com/download)を使うか、[WireGuard](https://www.wireguard.com/)などでHostに接続できるVPNを用意します。
+手元のPCのClientからHostへ直接接続する場合は、両方のマシンで[Tailscale](https://tailscale.com/download)を使うか、[WireGuard](https://www.wireguard.com/)などでHostに接続できるVPNを用意します。
 
 iori HostをWSLで動かす場合は、先に[WSL で iori Host を動かす](wsl.ja.md)の手順でネットワークのミラーリングモードとWindows Hyper-Vファイアウォールを設定します。Tailscaleは[Windows と WSL の手順](https://tailscale.com/docs/install/windows/wsl2)を参照してください。TailscaleはWSL内ではなくWindowsにインストールする方法を推奨しています。
 

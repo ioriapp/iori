@@ -8,9 +8,9 @@ If you work on one PC, you only need the first section. If your project lives on
 
 ## Get started on one PC
 
-### 1. Install and launch the desktop app
+### 1. Install and launch iori Client
 
-Install the desktop app (iori Client) on the PC you’ll use to interact with your project.
+Install iori Client on the PC you’ll use to interact with your project.
 
 - **Windows (x64)** — Run the [installer (.exe)](https://github.com/ioriapp/iori/releases/latest/download/iori-setup-windows-x64.exe). SmartScreen may warn you because the installer is unsigned. Check where you downloaded it from before proceeding.
 - **macOS (Apple Silicon)** — Open the [disk image (.dmg)](https://github.com/ioriapp/iori/releases/latest/download/iori-macos-arm64.dmg), copy iori to Applications (`/Applications`) and open it from there. iori has no Apple Developer ID signature or notarization, so macOS may be unable to verify the developer on first launch. Choose [System Settings → Privacy & Security → Open Anyway](https://support.apple.com/102445) only after verifying that the app came from the official release and hasn’t been tampered with.
@@ -29,7 +29,7 @@ Install the desktop app (iori Client) on the PC you’ll use to interact with yo
 
 ### 2. Set up iori Host on the same PC
 
-1. Launch the desktop app and choose **Set up iori Host**. The Host works with your project files and runs command-line tools (CLIs) such as Claude Code and Codex.
+1. Launch iori Client and choose **Set up iori Host**. The Host works with your project files and runs command-line tools (CLIs) such as Claude Code and Codex.
 2. Check **This device’s name** and select **This PC** (**This Mac** on macOS) under **Destination**. On Windows, you can clear **Allow connections from other devices** if you plan to work only on this PC.
 3. Choose **Install**. If you’re allowing connections from other devices on Windows, approve the User Account Control prompt.
 
@@ -38,7 +38,7 @@ Install the desktop app (iori Client) on the PC you’ll use to interact with yo
   <img src="../docs/images/getting-started-setup-dark.png" alt="The initial Connect to a Host screen with Set up iori Host and Connect with an invitation buttons">
 </picture>
 
-Once installation finishes, the desktop app connects to the Host on the same PC automatically. You don’t need an invitation code. If the Host is already installed, choose **Register with this iori Host** to connect.
+Once installation finishes, iori Client connects to the Host on the same PC automatically. You don’t need an invitation code. If the Host is already installed, choose **Register with this iori Host** to connect.
 
 ### 3. Sign in to your CLI and open a project
 
@@ -87,7 +87,7 @@ When you work with a Team, there are two ways to open **Task history**.
 
 On a wide screen, the list on the left starts with the oldest message. The first delegation opens on the right. On a narrow screen or phone, select a message from the list. Use **Previous** and **Next** to move between messages. If a document has headings, use **Headings** to jump to a section. Select an attachment to open it. You can zoom in and out on attached images. Choose **Back to message** to return to your place.
 
-On a PC, iori remembers whether you expanded the dialog on that device. **Open in a separate window** opens a new window in the desktop app and switches to full screen in the WebUI. Choose **Return to main window** to go back.
+On a PC, iori remembers whether you expanded the dialog on that device. **Open in a separate window** opens a new window in iori Client and switches to full screen in the WebUI. Choose **Return to main window** to go back.
 
 <details>
 <summary>Attach files and read earlier messages from a Team CLI</summary>
@@ -102,12 +102,12 @@ Child Agents omit `CHILD_ID`. After a handoff, the new Agent can read earlier me
 
 ## Open settings
 
-The gear in the lower left always opens **This device → General** in the desktop app or **This browser → Display** in a desktop browser, even when an update is available. Use the tabs at the top to choose what to configure.
+The gear in the lower left always opens **This device → General** in iori Client or **This browser → Display** in a desktop browser, even when an update is available. Use the tabs at the top to choose what to configure.
 
 - **This device** (**This browser** in the WebUI) contains display and notification settings.
 - Under **Host** or **Workspace**, select an item on the left to see its details on the right. Selecting another Host in settings leaves your current work in place. On long pages, use **Table of Contents** to jump to a section.
 - **Mobile and WebUI** lets you set up the WebUI. In a browser, use **Browsers** to invite browsers or revoke registrations.
-- **Updates** lets you update the desktop app, Hosts and WebUI.
+- **Updates** lets you update iori Client, Hosts and WebUI.
 
 On a phone, open settings at the bottom of the work list to see **This browser**. Select an item in a tab to open its details. The **Browsers** tab opens its controls directly.
 
@@ -131,9 +131,9 @@ Limit WebUI access to a trusted LAN or VPN. Never expose it directly to the inte
 
 For Linux ARM64 or Docker, replace step 1 with the manual steps to [set up HTTPS](self-hosted-webui.md#1-set-up-https-with-tailscale-serve), [start the WebUI with Docker Compose](self-hosted-webui.md#docker-compose) and [issue a browser invitation](self-hosted-webui.md#register-your-first-browser).
 
-1. In the Windows, Linux or macOS desktop app, open **Settings → Mobile and WebUI** to [set up the WebUI](self-hosted-webui.md#set-up-the-webui-in-the-desktop-app).
+1. In iori Client on Windows, Linux or macOS, open **Settings → Mobile and WebUI** to [set up the WebUI](self-hosted-webui.md#set-up-the-webui-in-iori-client).
    - **To use this computer**, select its Host.
-   - **To keep working with your laptop closed**, first [install the Host on an always-on Linux x64 server](#install-over-ssh-from-the-desktop-app). Select that Host. Your phone can control the Host on the server even while your laptop sleeps. A Host on the sleeping laptop will be inaccessible.
+   - **To keep working with your laptop closed**, first [install the Host on an always-on Linux x64 server](#install-over-ssh-from-iori-client). Select that Host. Your phone can control the Host on the server even while your laptop sleeps. A Host on the sleeping laptop will be inaccessible.
 
    Check the box to add the Host on the machine running the WebUI and select **Install and invite**. **Every registered browser can control this Host.**
 
@@ -148,14 +148,14 @@ We no longer distribute APKs. If you use the Android app, see [how to switch](se
 
 Follow the remaining steps only if you need to add a Host separately, for example when the Host and WebUI run on different machines.
 
-Skip to the next step if the standalone `iori-web` executable runs on the Host PC. If it connects from a different machine or a Docker container, open **Settings → Host** in the desktop app, select the Host and open **Connection**.
+Skip to the next step if the standalone `iori-web` executable runs on the Host PC. If it connects from a different machine or a Docker container, open **Settings → Host** in iori Client, select the Host and open **Connection**.
 
 - **Windows** — If connections are already allowed, continue to the next step. Otherwise, choose **Allow connections from other devices** and approve the User Account Control (UAC) prompt. Windows Firewall will allow incoming connections to iori Host on all network profiles.
 - **Linux and macOS** — If you use a firewall, allow incoming UDP traffic on the port shown.
 
 ### 3. Display the invitation QR code on the PC
 
-In the desktop app, select the same Host under **Settings → Host**, open **Devices** and choose **Invite a new device**. This invitation adds the Host to the WebUI. It expires and works only once. Keep both the QR code and the invitation code private.
+In iori Client, select the same Host under **Settings → Host**, open **Devices** and choose **Invite a new device**. This invitation adds the Host to the WebUI. It expires and works only once. Keep both the QR code and the invitation code private.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="../docs/images/getting-started-invite-light.png">
@@ -172,13 +172,13 @@ You can also set up [remote access](remote-access.md) and [push notifications](s
 
 ## Install the Host on another machine
 
-Install the Host where your project and CLI live. Use the desktop app to install over SSH or run an installation command on the remote machine.
+Install the Host where your project and CLI live. Use iori Client to install over SSH or run an installation command on the remote machine.
 
-### Install over SSH from the desktop app
+### Install over SSH from iori Client
 
 You’ll need OpenSSH access from your PC to a Windows or Linux machine (x64). On a Windows destination, the SSH user must be an administrator.
 
-1. In the desktop app, choose **Set up iori Host**. If you already have a Host, first choose **Settings → Host → Add iori Host**.
+1. In iori Client, choose **Set up iori Host**. If you already have a Host, first choose **Settings → Host → Add iori Host**.
 2. Under **Destination**, choose **Another machine (SSH)**. Select a destination from `~/.ssh/config` or enter an address such as `user@host` and choose **Use this SSH destination**.
 3. On your first connection, verify that the host key fingerprint matches the destination’s fingerprint. Follow the prompts to authenticate and choose **Install**.
 4. If prompted to sign in to Windows, sign in on the remote PC with the account you used for SSH, then choose **Register with this iori Host** on your local PC.
@@ -191,7 +191,7 @@ Run the command for your platform on the remote machine as the user who will run
 
 **Linux and macOS (Apple Silicon)**
 
-The macOS command requires OpenSSL 3. You can also install locally using **This Mac** in the desktop app. The SSH installer does not support Mac destinations.
+The macOS command requires OpenSSL 3. You can also install locally using **This Mac** in iori Client. The SSH installer does not support Mac destinations.
 
 ```sh
 curl -fsSL https://github.com/ioriapp/iori/releases/latest/download/install.sh | sh
@@ -203,21 +203,21 @@ curl -fsSL https://github.com/ioriapp/iori/releases/latest/download/install.sh |
 irm https://github.com/ioriapp/iori/releases/latest/download/install.ps1 | iex
 ```
 
-On Windows, this command leaves the firewall settings unchanged. On the PC where you installed the Host, open the desktop app and choose **Register with this iori Host**. Then [allow connections](#2-allow-connections-on-the-pc) before connecting from another device.
+On Windows, this command leaves the firewall settings unchanged. On the PC where you installed the Host, open iori Client and choose **Register with this iori Host**. Then [allow connections](#2-allow-connections-on-the-pc) before connecting from another device.
 
 The installer displays a QR code and an invitation code after the first installation. To issue another invitation later, run `iori-host invite` on the remote machine.
 
-1. In the desktop app on your local PC, choose **Connect with an invitation**. If you already use another Host, find this option under **Settings → Host → Add iori Host**.
+1. In iori Client on your local PC, choose **Connect with an invitation**. If you already use another Host, find this option under **Settings → Host → Add iori Host**.
 2. Paste the code and choose **Continue**.
 3. Check the destination and choose **Register**.
 
-Once connected, sign in to the CLI on the remote machine and [open the project](#3-sign-in-to-your-cli-and-open-a-project) on that Host from your local app.
+Once connected, sign in to the CLI on the remote machine and [open the project](#3-sign-in-to-your-cli-and-open-a-project) on that Host from your local Client.
 
-## Update the app and Host
+## Update iori Client and Host
 
-Open **Settings → Updates** and select **Check for updates**. To include pre-releases, open **…** on the relevant row and turn on **Receive development versions**. You can set this separately for the desktop app and each Host.
+Open **Settings → Updates** and select **Check for updates**. To include pre-releases, open **…** on the relevant row and turn on **Receive development versions**. You can set this separately for iori Client and each Host.
 
-To update a single item, use the update button on its row. **Update all** updates connected Hosts and the WebUI services they manage, then prepares the desktop app update. Select **Restart now** to finish.
+To update a single item, use the update button on its row. **Update all** updates connected Hosts and the WebUI services they manage, then prepares the iori Client update. Select **Restart now** to finish.
 
 After updating iori on macOS, you may need to [grant keychain access again](https://support.apple.com/guide/keychain-access/kyca1331/mac). Check that the request is from the updated iori app and enter your login keychain password to allow access.
 

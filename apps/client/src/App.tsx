@@ -1480,7 +1480,7 @@ function AppContent({
       {native.isProductWeb && (
         <span className="block">
           {t(
-            "You can also choose Mobile and WebUI → Add this Host in the PC app.",
+            "You can also choose Mobile and WebUI → Add this Host in iori Client.",
           )}
         </span>
       )}

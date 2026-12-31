@@ -414,12 +414,6 @@ export function parseHostNameSettings(value: unknown) {
   };
 }
 
-export function hostUpdateChannel(
-  host: Pick<HostInfo, "updateChannel">,
-): UpdateChannel {
-  return host.updateChannel ?? "stable";
-}
-
 export function parseHostInfo(value: unknown): HostInfo {
   const input = record(value);
   return {

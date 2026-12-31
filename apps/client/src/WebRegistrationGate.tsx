@@ -343,7 +343,7 @@ export function WebRegistrationGate({ children }: { children: ReactNode }) {
             ) : (
               <p className="m-0 text-sm leading-relaxed text-muted-foreground">
                 {t(
-                  "In the PC app, open Mobile and WebUI and choose Invite a new browser.",
+                  "In iori Client, open Mobile and WebUI and choose Invite a new browser.",
                 )}
               </p>
             )}

@@ -7,7 +7,6 @@ import {
 } from "react";
 import { cn } from "cn";
 import { Ellipsis, ExternalLink } from "lucide-react";
-import { hostUpdateChannel } from "@iori/protocol";
 import { Spinner } from "../components/ui/spinner.tsx";
 import { failureMessage } from "../settings/web-setup/actions.ts";
 import { Button } from "../components/ui/button.tsx";
@@ -30,7 +29,7 @@ import {
   checkUpdate,
   resumeInstallation,
 } from "./controller.ts";
-import { hostRelease } from "./releases.ts";
+import { hostRelease, useLocalHostChannels } from "./releases.ts";
 import {
   useHostOperations,
   inProgress,
@@ -52,10 +51,11 @@ function useItems(t: Translate, development = false) {
   );
   const { channels, options, available, web, webHostKeys, latest } =
     useClientUpdate();
+  const localChannels = useLocalHostChannels();
   const hosts: Item[] = (state.initial?.hosts ?? []).map((initial) => {
     const key = initial.publicKey;
     const host = state.observedHosts[key] ?? initial;
-    const release = hostRelease(host, channels);
+    const release = hostRelease(host, channels, localChannels[key]);
     const offline =
       !state.connectedHosts.includes(key) || connection.isRevoked(key);
     const colocated = host.coLocatedWebUi;
@@ -73,7 +73,7 @@ function useItems(t: Translate, development = false) {
       host,
       name: host.hostName,
       offline,
-      channel: hostUpdateChannel(host),
+      channel: release.channel,
       current: host.version,
       notes: release.latest?.notesUrl,
       source: currentWeb,
@@ -95,7 +95,7 @@ function useItems(t: Translate, development = false) {
   if (!native.isProductWeb && options)
     items.push({
       key: "pc",
-      name: t("PC app"),
+      name: "iori Client",
       current: options.version,
       channel: development ? "prerelease" : "stable",
       source: true,
@@ -163,6 +163,7 @@ const errors: Record<string, string> = {
   web: "Could not update the WebUI. Retry.",
 };
 export function UpdateSettings({
+  language,
   t,
   receiveDevelopmentVersions,
   onDevelopmentVersionsChange,
@@ -170,6 +171,7 @@ export function UpdateSettings({
   onOpenTerminal,
   focusKey,
 }: {
+  language: string;
   t: Translate;
   receiveDevelopmentVersions: boolean;
   onDevelopmentVersionsChange: (value: boolean) => void;
@@ -377,11 +379,6 @@ export function UpdateSettings({
                       {web && update.web?.installMode === "docker" && (
                         <Badge variant="outline">Docker</Badge>
                       )}
-                      {channel === "prerelease" && (
-                        <Badge variant="outline">
-                          {t("Development build")}
-                        </Badge>
-                      )}
                     </div>
                     <div
                       role="status"
@@ -413,15 +410,15 @@ export function UpdateSettings({
                           )}
                         </>
                       )}
+                      {channel === "prerelease" &&
+                        (current || colocated?.installed ? " · " : "") +
+                          t("Development versions")}
                       {offline
-                        ? (current ? " · " : "") + t("Offline")
+                        ? (current || channel === "prerelease" ? " · " : "") +
+                          t("Offline")
                         : ready
                           ? " · " + t("Ready to restart")
-                          : !target &&
-                              !outcome &&
-                              !item.unknown &&
-                              !error &&
-                              channel === "stable"
+                          : !target && !outcome && !item.unknown && !error
                             ? " · " + t("Up to date")
                             : null}
                     </div>
@@ -574,6 +571,7 @@ export function UpdateSettings({
       />
       {instructions && (
         <Instructions
+          language={language}
           t={t}
           binary={update.web?.installMode === "manual"}
           trigger={instructions}

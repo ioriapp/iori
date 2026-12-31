@@ -11,9 +11,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../components/ui/dialog.tsx";
-import { Input } from "../components/ui/input.tsx";
+import { CopyBlock } from "../components/CopyBlock.tsx";
 import { InviteQr } from "../InviteQr.tsx";
-import { native } from "../native.ts";
 import {
   blockWebSession,
   inviteWebBrowser,
@@ -36,34 +35,9 @@ function InvitationField({
   action: string;
   t: Translate;
 }) {
-  const [result, setResult] = useState<"copied" | "error">();
   return (
     <FieldRow stacked label={label}>
-      <div className="flex min-w-0 items-center gap-2">
-        <Input
-          className="font-mono"
-          aria-label={label}
-          readOnly
-          value={value}
-          onFocus={(event) => event.currentTarget.select()}
-        />
-        <Button
-          variant="outline"
-          onClick={() => {
-            void native.clipboardWrite(value).then(
-              () => setResult("copied"),
-              () => setResult("error"),
-            );
-          }}
-        >
-          {result === "copied" ? t("Copied") : action}
-        </Button>
-      </div>
-      {result === "error" && (
-        <ErrorMessage
-          message={t("Could not copy. Select the text and copy it.")}
-        />
-      )}
+      <CopyBlock value={value} valueLabel={label} label={action} t={t} />
     </FieldRow>
   );
 }
@@ -270,13 +244,13 @@ export function WebBrowsersSettings({
               </FieldRow>
               <InvitationField
                 label={t("Invitation link")}
-                action={t("Copy link")}
+                action="Copy link"
                 value={invitation.inviteUrl}
                 t={t}
               />
               <InvitationField
                 label={t("Invitation")}
-                action={t("Copy invitation")}
+                action="Copy invitation"
                 value={invitation.code}
                 t={t}
               />

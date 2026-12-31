@@ -116,6 +116,7 @@ function withoutCode(text) {
 
 function sameKind(first, second) {
   return (
+    (/\w/.test(first) && /\w/.test(second)) ||
     (/\p{Script=Han}/u.test(first) && /\p{Script=Han}/u.test(second)) ||
     (/[\p{Script=Katakana}ー]/u.test(first) &&
       /[\p{Script=Katakana}ー]/u.test(second))
@@ -144,6 +145,8 @@ function findMatches(text, terms, inflections = false) {
   return lines.flatMap((line, index) => {
     const start = lineStart;
     lineStart += line.length + 1;
+    // 位置を保ったまま英語の大文字と小文字を同一視する。
+    const lower = line.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
     return terms.flatMap(({ banned, use, replaceable }) => {
       const matches = [];
       const characters = Array.from(banned);
@@ -154,6 +157,9 @@ function findMatches(text, terms, inflections = false) {
         verbEndings[last] &&
         characters.length > 1;
       const stem = verb ? characters.slice(0, -1).join("") : banned;
+      const english = /^[A-Za-z ]+$/.test(banned);
+      const source = english ? lower : line;
+      const search = english ? stem.toLowerCase() : stem;
       const ichidan =
         verb &&
         last === "る" &&
@@ -161,7 +167,7 @@ function findMatches(text, terms, inflections = false) {
           characters.at(-2),
         );
       let offset = 0;
-      while ((offset = line.indexOf(stem, offset)) !== -1) {
+      while ((offset = source.indexOf(search, offset)) !== -1) {
         const ending = line.slice(offset + stem.length)[0] ?? "";
         const matched = !verb
           ? banned

@@ -4,7 +4,7 @@
 
 **Windows・Linux・macOS（Apple Silicon）のioriで開いたClaude CodeやCodexを、AndroidやiPhoneからも同じTerminalで使えます。Codexに実装を、Claude Codeにレビューを、1つのチームにまとめて頼めます。**
 
-自分のマシンで動く **iori Host** に、PCアプリや自分で運用するWebUI（ブラウザ・PWA）から接続します。ioriのアカウントも、ioriが運営するサーバーも不要です。
+自分のマシンで動く **iori Host** に、**iori Client** や自分で運用するWebUI（ブラウザ・PWA）から接続します。ioriのアカウントも、ioriが運営するサーバーも不要です。
 
 [**インストール**](#インストール) · [**ブラウザで使う（セルフホスト）**](guides/self-hosted-webui.ja.md) · [**対応 CLI**](#対応-cli) · [**仕組み**](#仕組み)
 
@@ -19,13 +19,13 @@
   </picture>
 </p>
 
-アプリを閉じても作業はHostで続きます。**Attention** には、承認待ちの操作、未回答の質問、担当できる候補がいないタスクが集まります。画面は日本語にも切り替えられます。
+Clientを閉じても作業はHostで続きます。**Attention** には、承認待ちの操作、未回答の質問、担当できる候補がいないタスクが集まります。画面は日本語にも切り替えられます。
 
 スマートフォンでは、画面下の補助キーや画像添付を使えます。[プッシュ通知](guides/self-hosted-webui.ja.md#プッシュ通知)を有効にすると、WebUIを閉じている間も通知を受け取れます。「設定」→「このブラウザ」→「表示」で、「行の高さ」を小・中（既定）・大から選べます。
 
 ## 仕組み
 
-ioriは、開発作業を実行する **Host** と、手元で操作する **Client** アプリに分かれています。Claude CodeやCodexなどのコマンドラインツール（CLI）を使うマシンにHostをインストールします。
+ioriは、開発作業を実行する **Host** と、手元で操作する **Client** に分かれています。Claude CodeやCodexなどのコマンドラインツール（CLI）を使うマシンにHostをインストールします。
 
 HostとClientを同じPCにインストールすれば、1台で開発作業が完結します。リモートのマシンにHostをインストールすれば、手元のPCやスマートフォンからネットワーク経由でCLIを操作できます。
 
@@ -35,7 +35,7 @@ CLIを実行するプログラム（Terminalデーモン）はHostとは別に�
 
 ```mermaid
 flowchart LR
-  A["PC アプリ"] <-->|"iroh・エンドツーエンド暗号化<br/>LAN・VPN または自前の Relay"| H["iori Host<br/>Windows / Linux / macOS"]
+  A["iori Client"] <-->|"iroh・エンドツーエンド暗号化<br/>LAN・VPN または自前の Relay"| H["iori Host<br/>Windows / Linux / macOS"]
   B["ブラウザ・PWA"] -->|HTTPS| P["リバースプロキシ"]
   P --> W["自分で運用する<br/>iori-web"]
   W <-->|iroh| H
@@ -80,7 +80,7 @@ PCのサイドバーやスマートフォンの作業一覧で、Orchestratorの
 
 ### タスクの履歴を読む
 
-[BoardとRecords](guides/getting-started.ja.md#タスクの履歴を読む)から、依頼、質問と回答、報告、添付ファイルを古い順に確認できます。広い画面では一覧と本文が左右に並びます。作業と見比べたいときは「別ウィンドウで開く」を選びます。PCアプリでは別ウィンドウ、PCのWebUIでは全画面で開きます。
+[BoardとRecords](guides/getting-started.ja.md#タスクの履歴を読む)から、依頼、質問と回答、報告、添付ファイルを古い順に確認できます。広い画面では一覧と本文が左右に並びます。作業と見比べたいときは「別ウィンドウで開く」を選びます。Clientでは別ウィンドウ、PCのWebUIでは全画面で開きます。
 
 Orchestratorの会話を閉じると、既定では90日後にメッセージと添付ファイルが自動で削除されます。判定と理由、入力、集計、子の最後の画面は残ります。[Hostのストレージ](guides/getting-started.ja.md#タスクのメッセージと添付ファイルを管理する)で保持期間を変更できます。
 
@@ -116,7 +116,7 @@ Gitの「変更」と「履歴」では`Ctrl+F`（macOSは`Cmd+F`）で複数フ
 
 ## Webプレビューを AI エージェントと共有する
 
-**Webプレビュー** では、Host上の開発サーバーのページをPCアプリやWebUIのタブで開けます。Hostの設定で有効にすれば、ポート転送も外部公開も不要です。
+**Webプレビュー** では、Host上の開発サーバーのページをClientやWebUIのタブで開けます。Hostの設定で有効にすれば、ポート転送も外部公開も不要です。
 
 同じworktreeで実行中のエージェントを1つ選んでタブを共有し、同じ画面を見ながら指示を出せます。共有時に「表示のみ」か「表示と操作」を選べます。共有は最長15分で、ページをクリックしたりタップしたりするとその場で停止します。
 
@@ -136,11 +136,11 @@ Gitの「変更」と「履歴」では`Ctrl+F`（macOSは`Cmd+F`）で複数フ
 | macOS（Apple Silicon）                     | [ディスクイメージ（.dmg）](https://github.com/ioriapp/iori/releases/latest/download/iori-macos-arm64.dmg)                                                                             |
 | Android・iPhone・PCのブラウザ              | [セルフホスト WebUI（PWA）](guides/self-hosted-webui.ja.md)                                                                                                                           |
 
-1. PCアプリをインストールして起動します。画面の案内に従うと、同じPCにiori Hostがインストールされ、アプリが自動で接続します。招待コードは不要です。
+1. iori Clientをインストールして起動します。画面の案内に従うと、同じPCにiori Hostがインストールされ、Clientが自動で接続します。招待コードは不要です。
 2. そのPCに使いたいCLIをインストールし、ログインします。ioriのサイドバーで「フォルダーを追加」を選び、プロジェクトを開きます。開始画面からCLIを選んで最初の依頼を送ります。
-3. スマートフォンでも使う場合は、PCアプリの「設定」→「モバイルとWebUI」でこのPCのHostを選び、[WebUIをセットアップ](guides/self-hosted-webui.ja.md)します。このPCのHostを追加する項目にチェックを入れ、「インストールして招待」を選びます。スマートフォンのカメラで招待用のQRコードを1回読み取り、デバイス名を入力して登録します。必要に応じてホーム画面に追加します。iPhoneのプッシュ通知はホーム画面から開いたioriで有効にします。
+3. スマートフォンでも使う場合は、Clientの「設定」→「モバイルとWebUI」でこのPCのHostを選び、[WebUIをセットアップ](guides/self-hosted-webui.ja.md)します。「インストールして招待」を選ぶと、このPCのHostがWebUIに自動で追加されます。スマートフォンのカメラで招待用のQRコードを1回読み取り、デバイス名を入力して登録します。必要に応じてホーム画面に追加します。iPhoneのプッシュ通知はホーム画面から開いたioriで有効にします。
 
-**ノートPCを閉じたあとも作業を続けるには**　Windows・Linux・macOSのPCアプリから[常時起動のLinux x64サーバーにHostをインストール](guides/getting-started.ja.md#pc-アプリから-ssh-でインストールする)し、「設定」→「モバイルとWebUI」でそのHostを選び、同じサーバーにWebUIをインストールします。WebUIはPCアプリから管理でき、スマートフォンからはノートPCを経由せずにサーバー上のHostを操作できます。Linux ARM64でWebUIを動かす場合やDockerを使う場合は、[Docker Composeの手順](guides/self-hosted-webui.ja.md#docker-compose)を参照してください。
+**ノートPCを閉じたあとも作業を続けるには**　Windows・Linux・macOSのClientから[常時起動のLinux x64サーバーにHostをインストール](guides/getting-started.ja.md#iori-clientから-ssh-でインストールする)し、「設定」→「モバイルとWebUI」でそのHostを選び、同じサーバーにWebUIをインストールします。WebUIはClientから管理でき、スマートフォンからはノートPCを経由せずにサーバー上のHostを操作できます。Linux ARM64でWebUIを動かす場合やDockerを使う場合は、[Docker Composeの手順](guides/self-hosted-webui.ja.md#docker-compose)を参照してください。
 
 **Macをお使いの方へ**　ioriを「アプリケーション」フォルダー（`/Applications`）にコピーし、そこから開きます。ioriはAppleのDeveloper IDによる署名と公証を受けていないため、初回起動時にmacOSが開発元を確認できないことがあります。公式リリースから入手し、改ざんされていないことを確認できた場合だけ、[「システム設定」→「プライバシーとセキュリティ」→「このまま開く」](https://support.apple.com/ja-jp/102445)を選びます。
 
@@ -175,7 +175,7 @@ xattr -rd com.apple.quarantine /Applications/iori.app
 
 ## そのほかの開発機能
 
-PCでは、**画面を左右や上下に分割**して、複数のエージェントの作業を見渡せます。会話しながら、隣のペインでコードやGitの差分を読んだり、Boardでチームの進捗を確認したりできます。PCアプリでは、Files・個別のファイル・Gitのタブを右クリックして「新しいウィンドウに移動」を選べます。
+PCでは、**画面を左右や上下に分割**して、複数のエージェントの作業を見渡せます。会話しながら、隣のペインでコードやGitの差分を読んだり、Boardでチームの進捗を確認したりできます。Clientでは、Files・個別のファイル・Gitのタブを右クリックして「新しいウィンドウに移動」を選べます。
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/workspace-split-light.png">
@@ -183,9 +183,9 @@ PCでは、**画面を左右や上下に分割**して、複数のエージェ�
 </picture>
 
 - **Files**　ファイルツリーにGitの状態をバッジで表示し、未保存の編集と外部の変更が競合すると自動保存を停止します。「差分を表示」で内容を比べてから、再読み込みか上書きを選べます。Terminalの `README.md:10-20` を開くと、Markdownを整形したまま該当箇所を強調表示します。フォルダーはZIPでダウンロードできます。
-- **外部エディター**　PCアプリでは、VS Code系・ZedでローカルとリモートHost（SSH）のファイルやフォルダー、指定行を開けます。ローカルではSublime TextやJetBrainsの各IDEも使えます。WebUI・モバイルは対象外です。
+- **外部エディター**　Clientでは、VS Code系・ZedでローカルとリモートHost（SSH）のファイルやフォルダー、指定行を開けます。ローカルではSublime TextやJetBrainsの各IDEも使えます。WebUI・モバイルは対象外です。
 - **スニペットと Quick Open**　よく使う指示やコマンドを保存し、`Ctrl+Shift+E` またはモバイルの補助キーから、接続中のすべてのHostを対象に検索できます。`{{名前}}` などのプレースホルダーには使うたびに値を入力できます。Hostに保存するため、秘密情報は含めないでください。`Ctrl+Shift+K` でHostをまたいでworktree・Terminal・PRに移動できます。検索語を入力すると、HostごとのRecords・Automations・Teams・AI Agents・設定、リポジトリごとのIssuesも探せます。
-- **ポートと実行コマンド**　worktreeごとに連続する10個のポートを割り当て、先頭の番号を環境変数 `IORI_PORT` で渡します。PCアプリでリモートの `localhost` リンクを開くと自動でポートを転送します。実行コマンドを保存し、worktreeの作成後や削除前に実行するコマンドも設定できます。
+- **ポートと実行コマンド**　worktreeごとに連続する10個のポートを割り当て、先頭の番号を環境変数 `IORI_PORT` で渡します。Clientでリモートの `localhost` リンクを開くと自動でポートを転送します。実行コマンドを保存し、worktreeの作成後や削除前に実行するコマンドも設定できます。
 - **Automations**　スケジュールやLAN・VPN内のWebhookで、単独のCLIやチームを自動で起動できます。「1回」では未来の日時を指定します。実行後は無効になり、そのまま指示や名前を編集できます。「今すぐ実行」で起動した会話をその場で開けます。GitリポジトリでIssueによる起動を有効にすると、Hostと連携したアカウントが未解決のIssueに指定のラベルを付けたときにも起動します。
 
 ## ガイド

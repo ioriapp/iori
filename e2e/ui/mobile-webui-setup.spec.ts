@@ -23,6 +23,20 @@ const button = (root: Page | Locator, name: string) =>
   root.getByRole("button", { name, exact: true });
 
 import { releaseSource } from "./fixtures/update-source.ts";
+async function openGuide(page: Page, trigger: Locator, path: string) {
+  const context = page.context();
+  await context.route("https://github.com/ioriapp/iori/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "" }),
+  );
+  const opened = context.waitForEvent("page");
+  await trigger.click();
+  const guide = await opened;
+  await expect(guide).toHaveURL(
+    new URL("https://github.com/ioriapp/iori/blob/main/guides/" + path).href,
+  );
+  await guide.close();
+}
+
 async function openSetup(
   page: Page,
   app: App,
@@ -103,7 +117,7 @@ async function openSetup(
           state.installed = state.running = true;
           state.url = String(args.publicUrl);
           state.listenScope = String(args.listenScope);
-          if (args.addCoLocatedHost) state.added = true;
+          if (args.addCoLocatedHost && !state.failAdd) state.added = true;
           return status();
         case "webUi.status":
           return status();
@@ -173,19 +187,16 @@ async function openSetup(
 }
 
 test(
-  "手動導入の手順を開き、自分のHTTPS URLを指定できる",
+  "ガイドを開き、自分のHTTPS URLで導入すると選んだHostが自動で追加される",
   desktop,
   async ({ page, registeredApp: app }) => {
-    await openSetup(page, app);
-    await page.getByRole("button", { name: /Install manually/ }).click();
-    await expect(page.getByText(/docker compose run/)).toBeVisible();
-    await page.getByRole("tab", { name: "Standalone binary" }).click();
-    await expect(page.getByText(/iori-web config set/)).toBeVisible();
-    await expect(
-      page.getByText("./iori-web invite", { exact: true }),
-    ).toBeVisible();
-    await page.keyboard.press("Escape");
-    await button(page, app.hostName).click();
+    const state = await openSetup(page, app);
+    await openGuide(
+      page,
+      button(page, "Open guide"),
+      "self-hosted-webui.md#1-set-up-https-with-tailscale-serve",
+    );
+    await button(page, "Set up").click();
     await page.getByRole("tab", { name: "My HTTPS URL" }).click();
     await expect(page.getByText(target)).toBeVisible();
     await page.getByRole("radio", { name: "Another machine" }).check();
@@ -215,6 +226,7 @@ test(
     await expect(
       page.getByRole("dialog", { name: "Register a browser" }),
     ).toContainText("https://home.example/#invite=");
+    expect(state.added).toBe(true);
   },
 );
 
@@ -224,7 +236,7 @@ test(
   async ({ page, registeredApp: app }) => {
     const state = await openSetup(page, app);
     state.ipv4Addresses = ["192.0.2.12", "198.51.100.7", "192.0.2.12"];
-    await button(page, app.hostName).click();
+    await button(page, "Set up").click();
     const manual = page.getByRole("tab", { name: "My HTTPS URL" });
     await manual.click();
     const trust = page.getByRole("checkbox", {
@@ -296,7 +308,7 @@ test(
   async ({ page, registeredApp: app, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const state = await openSetup(page, app);
-    await button(page, app.hostName).click();
+    await button(page, "Set up").click();
     await expect(
       page
         .getByRole("tablist", { name: "How to access the WebUI" })
@@ -339,7 +351,7 @@ test(
   async ({ page, registeredApp: app }) => {
     const state = await openSetup(page, app);
     state.statusReadError = true;
-    await button(page, app.hostName).click();
+    await button(page, "Set up").click();
     await expect(
       page.getByText(/Could not read the Tailscale status/),
     ).toBeVisible();
@@ -357,8 +369,8 @@ test(
     // Record the first layout before the QR image is generated, even on a fast machine.
     await page.addInitScript(() => {
       const observer = new MutationObserver(() => {
-        const copy = Array.from(document.querySelectorAll("button")).find(
-          (button) => button.textContent === "Copy link",
+        const copy = document.querySelector<HTMLButtonElement>(
+          'button[aria-label="Copy link"]',
         );
         if (!copy) return;
         observer.disconnect();
@@ -368,16 +380,13 @@ test(
     });
     const state = await openSetup(page, app);
 
-    await button(page, app.hostName).click();
+    await button(page, "Set up").click();
     await expect(page.getByText(serveCommand)).toBeVisible();
     state.matched = true;
     await button(page, "Check again").click();
-    const add = page.getByRole("checkbox", {
-      name: /Add this .* Host/,
-    });
-    await expect(add).not.toBeChecked();
-    await add.check();
-    await add.uncheck();
+    await expect(
+      page.getByRole("checkbox", { name: /Add this .* Host/ }),
+    ).toHaveCount(0);
     state.failAdd = true;
     await expect(
       page.getByText(/Keep the invitation code private/),
@@ -637,30 +646,160 @@ test(
   },
 );
 
-test(
-  "旧HostはWebUIの導入候補にせず更新へ案内する",
-  desktop,
-  async ({ page, registeredApp: app }) => {
+test.describe("モバイルとWebUIのHost一覧", () => {
+  test.use({ locale: "ja-JP" });
+
+  async function openHosts(page: Page, app: App, legacy: string[]) {
     await releaseSource(page, app, "1.0.0", {
-      legacy: true,
-      request: () => {
-        throw new Error("Unexpected WebUI request");
+      legacy,
+      hostVersion: "0.1.206",
+      request: (method) => {
+        if (method === "webUi.tailscale.status")
+          return {
+            installed: false,
+            loggedIn: false,
+            existingRules: [],
+            otherHttpsServicesOnHost: false,
+            funnelOnTarget: false,
+            suggestedLocalPort: localPort,
+            recommendedHttpsPort: 8443,
+          };
+        throw new Error(method);
       },
     });
     await app.open(page);
-    await button(page, "Settings").click();
-    await page.getByRole("tab", { name: "Mobile and WebUI" }).click();
-    await expect(
-      page.getByText("Update the Host to manage the WebUI here."),
-    ).toBeVisible();
-    await expect(button(page, app.hostName)).toHaveCount(0);
-    await button(page, "Open Updates").click();
-    await expect(page.getByRole("tab", { name: /^Updates/ })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-  },
-);
+    await button(page, "設定").click();
+    await page.getByRole("tab", { name: "モバイルとWebUI" }).click();
+    return page
+      .locator("section")
+      .filter({
+        has: page.getByRole("heading", {
+          name: "WebUIを有効にするHostを選ぶ",
+        }),
+      })
+      .last();
+  }
+
+  async function hostAction(
+    page: Page,
+    section: Locator,
+    name: string,
+    description: string,
+    action: string,
+  ) {
+    const labelText = section.getByText(name, { exact: true });
+    await expect(labelText).toBeVisible();
+    const row = section
+      .locator("div")
+      .filter({
+        has: page.getByText(name, { exact: true }),
+        hasText: description,
+      })
+      .filter({ has: page.getByRole("button", { name: action, exact: true }) })
+      .last();
+    await expect(row).toBeVisible();
+    const control = button(row, action);
+    await expect(control).toBeVisible();
+    const label = await labelText.boundingBox();
+    const target = await control.boundingBox();
+    expect(target!.x).toBeGreaterThanOrEqual(label!.x + label!.width);
+    expect(target!.y).toBeLessThan(label!.y + label!.height + 24);
+    return control;
+  }
+
+  const hint = "0.1.206 · Hostを更新するとここからWebUIを管理できます。";
+
+  test(
+    "複数の旧Hostを更新へ案内し、別のサーバーへの手動インストール手順を開ける",
+    desktop,
+    async ({ page, registeredApp: app }) => {
+      const second = await app.addHost();
+      await second.request("host.name.set", { name: "Build Server" });
+      await app.registerHost(second);
+      const section = await openHosts(page, app, [app.hostKey, second.hostKey]);
+      await expect(
+        section.getByRole("button", { name: "更新を開く", exact: true }),
+      ).toHaveCount(2);
+      for (const name of [app.hostName, "Build Server"]) {
+        await hostAction(page, section, name, hint, "更新を開く");
+      }
+      await expect(button(page, "セットアップ")).toHaveCount(0);
+      const manual = page
+        .locator("section")
+        .filter({
+          has: page.getByRole("heading", { name: "別のサーバーで使う" }),
+        })
+        .last();
+      await openGuide(
+        page,
+        button(manual, "ガイドを開く"),
+        "self-hosted-webui.ja.md#1-tailscale-serve-で-https-を設定する",
+      );
+    },
+  );
+
+  test(
+    "対応済み・旧バージョン・オフラインの各Hostから該当する設定を開ける",
+    desktop,
+    async ({ page, registeredApp: app }) => {
+      const old = await app.addHost();
+      const offline = await app.addHost();
+      await old.request("host.name.set", { name: "Build Server" });
+      await offline.request("host.name.set", { name: "Laptop" });
+      await app.registerHost(old);
+      await app.registerHost(offline);
+      await offline.stop();
+      const section = await openHosts(page, app, [old.hostKey]);
+      await expect(section.getByRole("button")).toHaveCount(3);
+      const setup = await hostAction(
+        page,
+        section,
+        app.hostName,
+        (await app.request("host.info", {})).version!,
+        "セットアップ",
+      );
+      const update = await hostAction(
+        page,
+        section,
+        "Build Server",
+        hint,
+        "更新を開く",
+      );
+      const settings = await hostAction(
+        page,
+        section,
+        "Laptop",
+        "オフライン",
+        "Hostの設定を開く",
+      );
+      await setup.click();
+      await expect(
+        page.getByRole("dialog", { name: "WebUIのセットアップ" }),
+      ).toContainText(app.hostName);
+      await page.keyboard.press("Escape");
+      await update.click();
+      await expect(page.getByRole("tab", { name: /^更新/ })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await expect(
+        page
+          .locator("[data-iori-update-host]")
+          .filter({ hasText: "Build Server" }),
+      ).toBeFocused();
+      await page.getByRole("tab", { name: "モバイルとWebUI" }).click();
+      await settings.click();
+      await expect(
+        page.getByRole("tab", { name: "Host", exact: true }),
+      ).toHaveAttribute("aria-selected", "true");
+      await expect(
+        page
+          .getByRole("navigation", { name: "設定" })
+          .getByRole("button", { name: /Laptop/ }),
+      ).toHaveAttribute("aria-current", "page");
+    },
+  );
+});
 
 test(
   "Host更新成功と同居WebUIの失敗・復元を分けて表示する",
@@ -894,6 +1033,11 @@ test.describe("WebUI", () => {
       await expect(page.getByText(/docker compose pull/)).toBeVisible();
       await page.getByRole("tab", { name: "Standalone binary" }).click();
       await expect(button(page, "Copy")).toBeEnabled();
+      await openGuide(
+        page,
+        button(page, "Open guide"),
+        "self-hosted-webui.md#update-iori-web",
+      );
       expect(calls).not.toContain("/api/updates/apply");
       await page.keyboard.press("Escape");
       await expect(button(page, "Update instructions")).toBeFocused();

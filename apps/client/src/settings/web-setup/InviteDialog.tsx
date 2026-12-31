@@ -236,12 +236,22 @@ export function InviteDialog({
                   dates.format(invite.expiresAt),
                 )}
               </Text>
-              <CopyValue value={invite.inviteUrl} label="Copy link" t={t} />
-              <CopyValue
-                value={invite.code}
-                label="Copy invitation code"
-                t={t}
-              />
+              <div className="grid min-w-0 gap-1">
+                <p className="text-xs font-medium text-muted-foreground">
+                  {t("Invitation link")}
+                </p>
+                <CopyValue value={invite.inviteUrl} label="Copy link" t={t} />
+              </div>
+              <div className="grid min-w-0 gap-1">
+                <p className="text-xs font-medium text-muted-foreground">
+                  {t("Invitation")}
+                </p>
+                <CopyValue
+                  value={invite.code}
+                  label="Copy invitation code"
+                  t={t}
+                />
+              </div>
             </>
           ) : warning ? (
             <Warning>

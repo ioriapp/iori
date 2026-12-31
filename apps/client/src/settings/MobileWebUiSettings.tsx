@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { ChevronRight, Server, Monitor, ArrowLeft } from "lucide-react";
+import { Server, Monitor, ArrowLeft } from "lucide-react";
 import { type WebUiStatus, type WebUiInvite } from "@iori/protocol";
 import { connection, type ConnectionState } from "../connection.ts";
 import type { HostInfo } from "../native.ts";
@@ -9,7 +9,13 @@ import {
   NavListSection,
   NavListItem,
 } from "../components/NavList.tsx";
-import { PageHeader, PageBody } from "../components/page-layout.tsx";
+import {
+  PageHeader,
+  PageBody,
+  SettingsSection,
+  FieldRow,
+} from "../components/page-layout.tsx";
+import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
   Dialog,
@@ -26,9 +32,8 @@ import {
 } from "./shared.tsx";
 import { SetupDialog } from "./web-setup/SetupDialog.tsx";
 import { WebUiDetails } from "./web-setup/WebUiDetails.tsx";
-import { CopyValue } from "./web-setup/Fields.tsx";
+import { CopyValue, WebUiGuide } from "./web-setup/Fields.tsx";
 import { webUi, failureMessage } from "./web-setup/actions.ts";
-import { Instructions } from "../updates/Instructions.tsx";
 
 export function MobileWebUiSettings({
   hosts,
@@ -58,7 +63,6 @@ export function MobileWebUiSettings({
   const [setup, setSetup] = useState<HostInfo>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [manual, setManual] = useState<HTMLButtonElement>();
   const [inviteAfter, setInviteAfter] = useState<string>();
   const [removed, setRemoved] = useState<{
     command: string;
@@ -97,6 +101,9 @@ export function MobileWebUiSettings({
   const outdated = hosts.filter(
     (host) => host.coLocatedWebUi === undefined && online(host.publicKey),
   );
+  const offlineHosts = hosts.filter(
+    (host) => !host.coLocatedWebUi?.installed && !online(host.publicKey),
+  );
   const multiple = installed.length > 1;
   const active =
     installed.find((item) => item.publicKey === selected) ??
@@ -130,60 +137,119 @@ export function MobileWebUiSettings({
     return () => onNestedBack();
   }, [active, adding, setup, busy, mobile, multiple, onNestedBack]);
   const choose = t("Choose a Host to enable WebUI");
-  const locations = (
-    <div className="grid gap-3">
-      <div className="grid divide-y divide-border">
-        {available.map((host) => (
+  const hostIcon = (host: HostInfo) =>
+    host.publicKey === state.localHostKey ? (
+      <Monitor
+        className="size-4 shrink-0 text-muted-foreground"
+        aria-hidden="true"
+      />
+    ) : (
+      <Server
+        className="size-4 shrink-0 text-muted-foreground"
+        aria-hidden="true"
+      />
+    );
+  const hostLabel = (host: HostInfo, muted = false) => (
+    <span
+      className={
+        muted
+          ? "inline-flex items-center gap-2 text-muted-foreground"
+          : "inline-flex items-center gap-2"
+      }
+    >
+      {hostIcon(host)}
+      <span className="min-w-0 truncate">{host.hostName}</span>
+      {host.publicKey === state.localHostKey && (
+        <Badge variant="outline">{t("This PC")}</Badge>
+      )}
+    </span>
+  );
+  const hostRows = (includeOffline: boolean) => (
+    <>
+      {available.map((host) => (
+        <FieldRow
+          key={host.publicKey}
+          label={hostLabel(host)}
+          description={host.version}
+        >
           <Button
-            key={host.publicKey}
-            variant="ghost"
-            className="h-auto min-h-touch-lg justify-start gap-3"
+            variant="outline"
             onClick={() => {
               setError(undefined);
               setSetup(host);
             }}
           >
-            {host.publicKey === state.localHostKey ? <Monitor /> : <Server />}
-            <span className="min-w-0 flex-1 truncate text-left">
-              {host.hostName}
-            </span>
-            <ChevronRight />
+            {t("Set up")}
           </Button>
-        ))}
-      </div>
+        </FieldRow>
+      ))}
       {outdated.map((host) => (
-        <div
+        <FieldRow
           key={host.publicKey}
-          className="grid justify-items-start gap-2 wrap-anywhere"
+          label={hostLabel(host)}
+          description={
+            (host.version ? host.version + " · " : "") +
+            t("Update the Host to manage the WebUI here.")
+          }
         >
-          <strong>{host.hostName}</strong>
-          <p>{t("Update the Host to manage the WebUI here.")}</p>
           <Button
             variant="outline"
             onClick={() => onOpenUpdates(host.publicKey)}
           >
             {t("Open Updates")}
           </Button>
-        </div>
+        </FieldRow>
       ))}
-      {!available.length && !outdated.length && (
-        <Button
-          variant="outline"
-          className="justify-self-start"
-          onClick={() => onOpenHost()}
-        >
-          {t("Open Host settings")}
-        </Button>
-      )}
-      <Button
-        variant="link"
-        className="h-auto justify-self-start whitespace-normal"
-        onClick={(event) => setManual(event.currentTarget)}
-      >
-        {t(
-          "Install manually on another server using Docker or a standalone binary",
+      {includeOffline &&
+        offlineHosts.map((host) => (
+          <FieldRow
+            key={host.publicKey}
+            label={hostLabel(host, true)}
+            description={
+              (host.version ? host.version + " · " : "") + t("Offline")
+            }
+          >
+            <Button
+              variant="outline"
+              onClick={() => onOpenHost(host.publicKey)}
+            >
+              {t("Open Host settings")}
+            </Button>
+          </FieldRow>
+        ))}
+      {!available.length &&
+        !outdated.length &&
+        (!includeOffline || !offlineHosts.length) && (
+          <FieldRow label={t("Add a Host to enable WebUI.")}>
+            <Button variant="outline" onClick={() => onOpenHost()}>
+              {t("Open Host settings")}
+            </Button>
+          </FieldRow>
         )}
-      </Button>
+    </>
+  );
+  const manualRow = (
+    <FieldRow
+      label={t(
+        "Install manually on another server using Docker or a standalone binary",
+      )}
+      description={t("Run WebUI on a server without a Host.")}
+    >
+      <WebUiGuide language={language} section="install" t={t} />
+    </FieldRow>
+  );
+  const locations = (
+    <>
+      <SettingsSection title={choose}>{hostRows(true)}</SettingsSection>
+      <SettingsSection title={t("Use on another server")}>
+        {manualRow}
+      </SettingsSection>
+    </>
+  );
+  const dialogLocations = (
+    <div className="divide-y divide-border-subtle [&>*]:py-3 first:[&>*]:pt-0">
+      {hostRows(false)}
+      {manualRow}
     </div>
   );
   const back =
@@ -198,7 +264,12 @@ export function MobileWebUiSettings({
       <PageBody>
         {!installed.length ? (
           <>
-            <PageHeader title={choose} />
+            <PageHeader
+              title={t("Mobile and WebUI")}
+              description={t(
+                "Enable WebUI on a connected Host to use iori from your phone or another browser.",
+              )}
+            />
             {locations}
           </>
         ) : active && key ? (
@@ -268,7 +339,7 @@ export function MobileWebUiSettings({
             <DialogHeader>
               <DialogTitle>{choose}</DialogTitle>
             </DialogHeader>
-            <DialogBody>{locations}</DialogBody>
+            <DialogBody>{dialogLocations}</DialogBody>
             <DialogFooter>
               <Button variant="outline" onClick={() => setAdding(false)}>
                 {t("Cancel")}
@@ -276,14 +347,6 @@ export function MobileWebUiSettings({
             </DialogFooter>
           </DialogContent>
         </Dialog>
-      )}
-      {manual && (
-        <Instructions
-          setup
-          trigger={manual}
-          close={() => setManual(undefined)}
-          t={t}
-        />
       )}
       {removed && (
         <Dialog open onOpenChange={() => setRemoved(undefined)}>

@@ -39,23 +39,21 @@ const japanese: Record<string, string> = {
     "WebUIはインストール済みです。設定を確認してください。",
 
   "Update the Host to manage the WebUI here.":
-    "Host を更新するとここから WebUI を管理できます。",
+    "Hostを更新するとここからWebUIを管理できます。",
   "Check the connection in Host settings.":
     "Hostの設定で接続を確認してください。",
   "Run this command in a terminal on {hostName}.":
-    "{hostName} のターミナルで次のコマンドを実行してください。",
+    "{hostName}のターミナルで次のコマンドを実行してください。",
   "Run these commands in the folder containing compose.yaml. If you pinned the image tag, change it first.":
-    "compose.yaml のあるフォルダーで実行してください。イメージのタグを固定している場合は先に変更してください。",
-  "After startup, open another terminal and create a browser invitation. See the self-hosted WebUI guide for details.":
-    "起動後、別のターミナルでブラウザの招待を作成します。詳しくはセルフホストWebUIのガイドをご覧ください。",
-  "1 Host": "1 台",
-  "1 Terminal": "Terminal 1 件",
+    "compose.yamlのあるフォルダーで実行してください。イメージのタグを固定している場合は先に変更してください。",
+  "1 Host": "1台",
+  "1 Terminal": "Terminal 1件",
   "Running work on 1 Host will stop. AI conversations can resume after the update.":
-    "1 台の Host の実行中の作業が停止します。AI の会話は更新後に再開できます。",
+    "1台のHostの実行中の作業が停止します。AIの会話は更新後に再開できます。",
   "Running work on {n} Hosts will stop. AI conversations can resume after the update.":
-    "{n} 台の Host の実行中の作業が停止します。AI の会話は更新後に再開できます。",
+    "{n}台のHostの実行中の作業が停止します。AIの会話は更新後に再開できます。",
 
-  "WebUI updated to {version}.": "WebUI を {version} に更新しました",
+  "WebUI updated to {version}.": "WebUIを{version}に更新しました",
   "Restart is taking longer than expected. Reload the page or check the server status.":
     "再起動に時間がかかっています。ページを再読み込みするか、サーバーの状態を確認してください。",
   "Reload now": "今すぐ再読み込み",
@@ -2009,63 +2007,66 @@ const japanese: Record<string, string> = {
   "Update available": "更新があります",
   "Open Updates": "更新を開く",
   "Up to date": "最新",
-  "Development build": "開発",
-  "PC app": "PCアプリ",
-  "This WebUI": "この WebUI",
-  "1 update available": "1 件の更新があります",
-  "{n} updates available": "{n} 件の更新があります",
+  "Development versions": "開発バージョン",
+  "This WebUI": "このWebUI",
+  "1 update available": "1件の更新があります",
+  "{n} updates available": "{n}件の更新があります",
   "Update all Hosts": "Hostをすべて更新",
   "Update all": "すべて更新",
   "Update instructions": "更新方法",
   "You’re up to date": "最新のバージョンです",
   "Checked items are up to date.": "確認できた項目は最新です",
-  "Offline: {n}": "オフライン {n} 件",
+  "Offline: {n}": "オフライン {n}件",
   "Could not check for updates.": "更新を確認できませんでした。",
   Updating: "更新中",
   "Ready to restart": "再起動の準備ができました",
   "Restart now": "今すぐ再起動",
-  "More actions for {name}": "{name} のその他の操作",
+  "More actions for {name}": "{name}のその他の操作",
   "Show details": "詳細を表示",
-  "{n} conversations": "会話 {n} 件",
-  "{n} Terminals": "Terminal {n} 件",
-  "Open Terminals": "開いている Terminal",
+  "{n} conversations": "会話 {n}件",
+  "{n} Terminals": "Terminal {n}件",
+  "Open Terminals": "開いているTerminal",
   "{host} ({work})": "{host}（{work}）",
   "Update the rest without stopping": "停止せずに残りを更新",
   "Stop and update all": "停止してすべて更新",
   "Standalone binary": "単体実行ファイル",
-  "Save this as compose.yaml. Replace the URL with your WebUI URL.":
-    "以下を compose.yaml に保存し、コマンドの URL を WebUIのURLに置き換えてください。",
-  "Run in the extracted folder with your WebUI URL.":
-    "展開先のフォルダーで URL を WebUIのURLに置き換えて実行します。",
   "Stop iori-web, replace the executable, then run ./iori-web serve with the same data directory.":
-    "iori-web を停止し、実行ファイルを入れ替えて、同じデータフォルダーで ./iori-web serve を実行します。",
-  "Choose a Host to enable WebUI": "WebUI を有効にする Host を選ぶ",
+    "iori-webを停止し、実行ファイルを入れ替えて、同じデータフォルダーで ./iori-web serve を実行します。",
+  "Choose a Host to enable WebUI": "WebUIを有効にするHostを選ぶ",
   "Install manually on another server using Docker or a standalone binary":
     "別のサーバーにDockerまたは単体実行ファイルで手動インストール",
+  "Enable WebUI on a connected Host to use iori from your phone or another browser.":
+    "接続中のHostでWebUIを有効にすると、スマートフォンやほかのブラウザからioriを操作できます。",
+  "Use on another server": "別のサーバーで使う",
+  "Run WebUI on a server without a Host.":
+    "HostのないサーバーでWebUIを起動します。",
+  "Add a Host to enable WebUI.": "Hostを追加するとWebUIを有効にできます。",
+  "Open guide": "ガイドを開く",
+  "Set up": "セットアップ",
   "Open Host settings": "Hostの設定を開く",
-  "WebUI on {name}": "{name} の WebUI",
-  "WebUI connections": "WebUI の接続",
-  "Enable WebUI on another Host…": "別の Host で WebUI を有効にする…",
-  "{n} registered": "登録済み {n} 件",
-  "{n} Hosts": "{n} 台",
-  "Available Hosts": "操作できる Host",
+  "WebUI on {name}": "{name}のWebUI",
+  "WebUI connections": "WebUIの接続",
+  "Enable WebUI on another Host…": "別のHostでWebUIを有効にする…",
+  "{n} registered": "登録済み {n}件",
+  "{n} Hosts": "{n}台",
+  "Available Hosts": "操作できるHost",
   "On the same machine as the WebUI": "WebUIと同じマシン",
-  "You can’t open settings for this Host because it isn’t registered in this PC app.":
-    "このPCアプリに登録されていないため、Host の設定を開けません。",
+  "You can’t open settings for this Host because it isn’t registered in this Client.":
+    "このClientに登録されていないため、Hostの設定を開けません。",
   "Check the WebUI URL": "WebUIのURLを確認",
   "The WebUI URL is not set.": "WebUIのURLが設定されていません。",
-  "{name} is offline": "{name} はオフラインです",
-  "The WebUI is stopped.": "WebUI は停止しています。",
+  "{name} is offline": "{name}はオフラインです",
+  "The WebUI is stopped.": "WebUIは停止しています。",
   "Check connection": "接続を確認",
   "Accepts connections from": "接続の受け付け範囲",
   "Start the WebUI to view registered browsers.":
-    "登録済みのブラウザを表示するには WebUI を起動してください。",
+    "登録済みのブラウザを表示するにはWebUIを起動してください。",
   "There are no registered browsers.": "登録済みのブラウザはありません。",
-  "No Hosts have been added yet.": "操作できる Host がまだありません。",
+  "No Hosts have been added yet.": "操作できるHostがまだありません。",
   "To add a Host on another machine, go to Settings → Host in a registered browser.":
-    "別のマシンの Host は、登録済みブラウザの「設定」→「Host」から追加できます。",
+    "別のマシンのHostは、登録済みブラウザの「設定」→「Host」から追加できます。",
   "Start the WebUI to view this information.":
-    "この情報を表示するには WebUI を起動してください。",
+    "この情報を表示するにはWebUIを起動してください。",
   Updates: "更新",
   "Receive development versions": "開発バージョンを受け取る",
   "Also update to versions that are still being tested.":
@@ -2358,8 +2359,8 @@ const japanese: Record<string, string> = {
     "コピーできませんでした。アドレス欄からURL全体をコピーして、使いたいブラウザで開いてください。",
   "This browser could not stay signed in. Check your cookie and reverse proxy settings, then try again with a new invitation.":
     "このブラウザでログイン状態を保持できませんでした。Cookieとリバースプロキシの設定を確認し、新しい招待でやり直してください。",
-  "In the PC app, open Mobile and WebUI and choose Invite a new browser.":
-    "PCアプリの「モバイルとWebUI」で「新しいブラウザを招待する」を選んでください。",
+  "In iori Client, open Mobile and WebUI and choose Invite a new browser.":
+    "iori Clientの「モバイルとWebUI」で「新しいブラウザを招待する」を選んでください。",
   "Other ways to get an invitation": "その他の招待方法",
   "In a registered browser, choose Settings → Browsers → Invite a new browser.":
     "登録済みのブラウザで「設定」→「ブラウザ」→「新しいブラウザを招待する」を選びます。",
@@ -2397,8 +2398,6 @@ const japanese: Record<string, string> = {
   "This workspace is no longer available.":
     "このワークスペースは利用できなくなりました。",
   Relay: "Relay",
-  "Add this server’s Host “{name}” to the WebUI (optional)":
-    "このサーバーのHost「{name}」をWebUIに追加（任意）",
   "Change WebUI URL…": "WebUIのURLを変更…",
   "Change WebUI URL": "WebUIのURLを変更",
   "WebUI uninstalled": "WebUIをアンインストールしました",
@@ -2412,9 +2411,8 @@ const japanese: Record<string, string> = {
     "WebUI専用のホスト名を使うか、同じホスト名のほかのHTTPSサービスをすべて管理し、信頼しています",
   "Install Tailscale on the server and your smartphone.":
     "サーバーとスマートフォンにTailscaleをインストールしてください。",
-  "Manual installation": "手動インストール",
-  "You can also choose Mobile and WebUI → Add this Host in the PC app.":
-    "PCアプリの「モバイルとWebUI」から「このHostを追加」も選べます。",
+  "You can also choose Mobile and WebUI → Add this Host in iori Client.":
+    "iori Clientの「モバイルとWebUI」から「このHostを追加」も選べます。",
   "Switch to background forwarding (--bg) to install the WebUI.":
     "バックグラウンド転送（--bg）へ変更するとインストールできます。",
   "Could not change the WebUI URL. Try again.":
@@ -2422,9 +2420,9 @@ const japanese: Record<string, string> = {
   "The Host, manually installed WebUI, linger and other forwarding settings won’t change.":
     "Host、手動でインストールしたWebUI、linger、ほかの転送設定は変更しません。",
   "The WebUI may stop after you sign out. Run this command in a terminal on {hostName} to keep it running after you sign out. You can also set this up later.":
-    "ログアウト後に停止する可能性があります。{hostName} のターミナルで次のコマンドを実行すると、ログアウト後も動き続けます。あとから設定することもできます。",
+    "ログアウト後に停止する可能性があります。{hostName}のターミナルで次のコマンドを実行すると、ログアウト後も動き続けます。あとから設定することもできます。",
   "The WebUI will stop when you sign out. Run this command in a terminal on {hostName} to keep it running after you sign out. You can also set this up later.":
-    "ログアウトするとWebUIが停止します。{hostName} のターミナルで次のコマンドを実行すると、ログアウト後も動き続けます。あとから設定することもできます。",
+    "ログアウトするとWebUIが停止します。{hostName}のターミナルで次のコマンドを実行すると、ログアウト後も動き続けます。あとから設定することもできます。",
   "This forwarding will stop when you close the terminal.":
     "この転送はターミナルを閉じると停止します。",
   "Mobile and WebUI": "モバイルとWebUI",
@@ -2439,7 +2437,7 @@ const japanese: Record<string, string> = {
   "Could not read the Tailscale status. Make sure Tailscale is running, then check again.":
     "Tailscaleの状態を読み取れませんでした。Tailscaleが起動しているか確認してから、もう一度確認してください。",
   "Enable HTTPS Certificates in the DNS settings of the Tailscale admin console, then run this command in a terminal on {hostName}.":
-    "Tailscale管理画面のDNS設定でHTTPS Certificatesを有効にしてから、{hostName} のターミナルで次のコマンドを実行してください。",
+    "Tailscale管理画面のDNS設定でHTTPS Certificatesを有効にしてから、{hostName}のターミナルで次のコマンドを実行してください。",
   "Sign in to Tailscale, then check again.":
     "Tailscaleにサインインしてから、もう一度確認してください。",
   "Could not read Tailscale Serve settings. Check that you can run tailscale serve status.":
@@ -2447,7 +2445,7 @@ const japanese: Record<string, string> = {
   "iori won’t change your Tailscale settings.":
     "Tailscaleの設定は変更しません。",
   "Run this command in a terminal on {hostName}, then check again.":
-    "{hostName} のターミナルで次のコマンドを実行してから、もう一度確認してください。",
+    "{hostName}のターミナルで次のコマンドを実行してから、もう一度確認してください。",
   "The machine name in the certificate will be public.":
     "証明書に含まれるマシン名は公開されます。",
   "This URL is public on the internet through Funnel. Disable Funnel, then check again.":
@@ -3222,7 +3220,7 @@ const japanese: Record<string, string> = {
   "Show tab": "タブを表示",
   "Copy IORI_PORT": "IORI_PORTをコピー",
   "{name} allocation: {range} (IORI_PORT)":
-    "{name} の割り当て: {range} (IORI_PORT)",
+    "{name}の割り当て: {range} (IORI_PORT)",
   "Could not copy the port.": "ポートをコピーできませんでした。",
   "The command has exited (exit code 0)":
     "コマンドが終了しました（終了コード 0）",

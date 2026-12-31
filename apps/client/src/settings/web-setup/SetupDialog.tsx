@@ -73,8 +73,6 @@ export function SetupDialog({
   const listenScope = manual ? proxyScope : "loopback";
 
   const [url, setUrl] = useState(status?.publicUrl ?? "");
-  const [hostKey, setHostKey] = useState<string>();
-  const addHost = !!hostKey && hostKey === localHost?.publicKey;
   const trustCheckbox = useRef<HTMLButtonElement>(null);
   const [trustRequired, setTrustRequired] = useState(false);
   const [trusted, setTrusted] = useState(false);
@@ -184,7 +182,16 @@ export function SetupDialog({
             )
           : undefined
       }
-      fields={<Text>{localHost.hostName}</Text>}
+      fields={
+        <>
+          <Text>{localHost.hostName}</Text>
+          {!change && (
+            <Text muted>
+              <LocalHostAccess host={localHost} t={t} />
+            </Text>
+          )}
+        </>
+      }
       panel={
         progress ? (
           <Status>{t(progress)}</Status>
@@ -358,22 +365,6 @@ export function SetupDialog({
                 {blocked ? <Warning>{t(funnelWarning)}</Warning> : trust}
               </TabsContent>
             </Tabs>
-            {!change && localHost && (
-              <div className="grid gap-1.5 border-t border-border pt-3">
-                <Option
-                  checked={addHost}
-                  onChange={(checked) =>
-                    setHostKey(checked ? localHost.publicKey : undefined)
-                  }
-                  label={t(
-                    "Add this server’s Host “{name}” to the WebUI (optional)",
-                  ).replace("{name}", () => localHost.hostName)}
-                />
-                <Text muted>
-                  <LocalHostAccess host={localHost} t={t} />
-                </Text>
-              </div>
-            )}
             {!change && <Text muted>{t(invitationWarning)}</Text>}
             <ErrorMessage message={error} />
           </>
@@ -395,13 +386,7 @@ export function SetupDialog({
             checkbox?.focus({ preventScroll: true });
             return;
           }
-          onSubmit(
-            destination,
-            port,
-            !!localHost && addHost,
-            manual,
-            listenScope,
-          );
+          onSubmit(destination, port, !change, manual, listenScope);
         },
       }}
       onOpenChange={(open) => {

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  hostUpdateChannel,
   parseMaintenanceParams,
   parseReleaseChannels,
   parseResult,
@@ -11,7 +10,6 @@ import {
 test("Hostのチャネルと同居WebUIの状態は省略可能で、設定と取得で同じ値を扱う", () => {
   const host = { publicKey: "a".repeat(64), hostName: "PC", addresses: [] };
   assert.deepEqual(parseResult("host.info", host), host);
-  assert.equal(hostUpdateChannel(parseResult("host.info", host)), "stable");
   const set = "host.update.channel.set";
   const coLocatedWebUi = {
     installed: true,
@@ -22,7 +20,6 @@ test("Hostのチャネルと同居WebUIの状態は省略可能で、設定と�
   for (const channel of ["stable", "prerelease"]) {
     const info = { ...host, updateChannel: channel, coLocatedWebUi };
     assert.deepEqual(parseResult("host.info", info), info);
-    assert.equal(hostUpdateChannel(parseResult("host.info", info)), channel);
     assert.deepEqual(parseMaintenanceParams(set, { channel }), { channel });
     assert.deepEqual(parseResult(set, { channel }), { channel });
   }

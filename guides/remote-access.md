@@ -7,22 +7,22 @@
 Use the [self-hosted WebUI](self-hosted-webui.md) on Android or iPhone. Whether your Host runs on Windows, Linux or macOS (Apple Silicon), your phone connects to the WebUI server (`iori-web`). Never expose the WebUI directly to the internet.
 
 1. Install [Tailscale](https://tailscale.com/download) on your phone and the PC or server that will run the WebUI. Connect both devices to the same Tailscale network (tailnet).
-2. In the Windows, Linux or macOS desktop app, open **Settings → Mobile and WebUI** and [choose where to install the WebUI](self-hosted-webui.md#choose-where-to-install-the-webui).
-   - **To keep working with your laptop closed**, [install the Host on an always-on server](getting-started.md#install-over-ssh-from-the-desktop-app), then select that Host.
-   - **If you leave your PC running**, select the Host on that PC. The WebUI keeps running after you close the desktop app. You can’t connect while the PC is asleep or off.
+2. In iori Client on Windows, Linux or macOS, open **Settings → Mobile and WebUI** and [choose where to install the WebUI](self-hosted-webui.md#choose-where-to-install-the-webui).
+   - **To keep working with your laptop closed**, [install the Host on an always-on server](getting-started.md#install-over-ssh-from-iori-client), then select that Host.
+   - **If you leave your PC running**, select the Host on that PC. The WebUI keeps running after you close iori Client. You can’t connect while the PC is asleep or off.
 
    Choose **Tailscale Serve (recommended)** and [set up persistent forwarding](self-hosted-webui.md#1-set-up-https-with-tailscale-serve) on the machine running the WebUI. Check the box to add the Host on that machine if needed, then select **Install and invite**.
 
-   For Linux ARM64 or Docker, skip the desktop setup. [Set up persistent forwarding](self-hosted-webui.md#1-set-up-https-with-tailscale-serve), start the WebUI with [Docker Compose](self-hosted-webui.md#docker-compose) and [issue a browser invitation](self-hosted-webui.md#register-your-first-browser).
+   For Linux ARM64 or Docker, skip setup in iori Client. [Set up persistent forwarding](self-hosted-webui.md#1-set-up-https-with-tailscale-serve), start the WebUI with [Docker Compose](self-hosted-webui.md#docker-compose) and [issue a browser invitation](self-hosted-webui.md#register-your-first-browser).
 
 3. Scan the [invitation QR code](self-hosted-webui.md#3-register-your-browser) once with your phone’s camera, open the link in Safari on iPhone or Chrome on Android and enter a device name to register your browser. For notifications on iPhone, after registration choose **Share → Add to Home Screen**, turn on **Open as Web App** if shown and tap **Add**. Open iori from the Home Screen. [Add your Host](self-hosted-webui.md#4-add-a-host) if you haven’t already.
 4. When away, connect to Tailscale and open the WebUI URL or tap the home screen icon. If it won’t open, check the VPN access policy and the configured WebUI URL. An iroh relay cannot forward HTTPS traffic from your browser.
 
 Enable [push notifications](self-hosted-webui.md#push-notifications) to receive alerts while the WebUI is closed. Opening the conversation requires access to the WebUI. We no longer distribute APKs. If you use the Android app, see [how to switch](self-hosted-webui.md#switch-from-the-android-app).
 
-## Use a VPN with the desktop app
+## Use a VPN with iori Client
 
-To connect directly from the desktop app, use [Tailscale](https://tailscale.com/download) on both machines or set up a VPN such as [WireGuard](https://www.wireguard.com/) that lets your computer reach the Host.
+To connect directly from iori Client, use [Tailscale](https://tailscale.com/download) on both machines or set up a VPN such as [WireGuard](https://www.wireguard.com/) that lets your computer reach the Host.
 
 If iori Host runs inside WSL, first follow [Running iori Host in WSL](wsl.md) for mirrored networking and the Windows Hyper-V firewall rule. For Tailscale, see its [Windows and WSL guidance](https://tailscale.com/docs/install/windows/wsl2). Tailscale recommends installing it on Windows.
 

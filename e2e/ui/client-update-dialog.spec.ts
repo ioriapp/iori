@@ -1,5 +1,6 @@
 import { releaseSource } from "./fixtures/update-source.ts";
-import { test, expect } from "./fixtures/test.ts";
+import type { Locator, Page } from "@playwright/test";
+import { test, expect, type App } from "./fixtures/test.ts";
 
 test.use({ clientUpdates: true });
 
@@ -26,7 +27,9 @@ test(
     const development = page.locator(
       '[data-iori-action="receive-development-versions"]',
     );
-    const more = page.getByRole("button", { name: "More actions for PC app" });
+    const more = page.getByRole("button", {
+      name: "More actions for iori Client",
+    });
     await more.click();
     await development.click();
     await page.reload();
@@ -130,7 +133,7 @@ test(
 );
 
 test(
-  "一括更新はHostの結果を待ってPCアプリを準備し、自動で再起動しない",
+  "一括更新はHostの結果を待ってiori Clientを準備し、自動で再起動しない",
   { tag: ["@desktop", "@web-only"] },
   async ({ page, registeredApp: app }) => {
     const host = await app.addHost({ updates: true });
@@ -172,3 +175,104 @@ test(
     expect(steps).toEqual(["download"]);
   },
 );
+
+test.describe("チャネル設定に未対応のHost", () => {
+  test.use({ locale: "ja-JP" });
+  const desktop = { tag: ["@desktop", "@web-only"] };
+
+  async function openUpdates(
+    page: Page,
+    app: App,
+    hostVersion: string,
+    rejectChannelSet: "invalid_request" | "unsupported" = "unsupported",
+  ) {
+    await releaseSource(page, app, "0.1.198", {
+      legacy: true,
+      hostVersion,
+      prerelease: "1.0.0",
+      rejectChannelSet,
+      hostUpdate: (operationId) => ({
+        operationId,
+        kind: "update",
+        phase: "restarting",
+        version: "1.0.0",
+      }),
+      request: () => {
+        throw new Error("Unexpected WebUI request");
+      },
+    });
+    await app.updates.publish();
+    await app.open(page);
+    await page.getByRole("button", { name: "設定", exact: true }).click();
+    await page.getByRole("tab", { name: /^更新/ }).click();
+    return page
+      .locator("[data-iori-update-host]")
+      .filter({ hasText: app.hostName });
+  }
+
+  test(
+    "開発バージョンの旧Hostは操作なしで候補を表示し、更新後のHostに選択を保存する",
+    desktop,
+    async ({ page, registeredApp: app }) => {
+      const row = await openUpdates(page, app, "0.1.206");
+      await expect(row.getByRole("status")).toHaveText(
+        "0.1.206 → 1.0.0 · 開発バージョン",
+      );
+      await expect(
+        page.getByText("iori Client", { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByText(/^PC\s*アプリ$|^開発$/)).toHaveCount(0);
+      await row.getByRole("button", { name: "更新", exact: true }).click();
+      await expect(row.getByRole("status")).toHaveText(
+        "1.0.0 · 開発バージョン · 最新",
+      );
+      await expect(row.getByRole("alert")).toHaveCount(0);
+      expect((await app.request("host.info", {})).updateChannel).toBe(
+        "prerelease",
+      );
+    },
+  );
+
+  async function toggleChannel(row: Locator) {
+    await row.getByRole("button", { name: /その他の操作$/ }).click();
+    await row
+      .page()
+      .getByRole("menuitemcheckbox", { name: "開発バージョンを受け取る" })
+      .click();
+  }
+
+  test(
+    "安定バージョンの旧Hostで開発バージョンを選ぶと更新できる",
+    desktop,
+    async ({ page, registeredApp: app }) => {
+      const row = await openUpdates(page, app, "0.1.198");
+      await expect(row.getByRole("status")).toHaveText("0.1.198 · 最新");
+      await toggleChannel(row);
+      await expect(row.getByRole("status")).toHaveText(
+        "0.1.198 → 1.0.0 · 開発バージョン",
+      );
+      await expect(
+        row.getByRole("button", { name: "更新", exact: true }),
+      ).toBeEnabled();
+      await expect(row.getByRole("alert")).toHaveCount(0);
+    },
+  );
+
+  test(
+    "旧Hostがinvalid_requestを返しても開発バージョンをオフにして再度選べる",
+    desktop,
+    async ({ page, registeredApp: app }) => {
+      const row = await openUpdates(page, app, "0.1.206", "invalid_request");
+      await expect(row).toContainText("0.1.206 → 1.0.0");
+      await toggleChannel(row);
+      await expect(row).toContainText("最新");
+      await expect(row.getByRole("alert")).toHaveCount(0);
+      await toggleChannel(row);
+      await expect(row).toContainText("0.1.206 → 1.0.0");
+      await expect(row.getByRole("alert")).toHaveCount(0);
+      await expect(
+        row.getByRole("button", { name: "更新", exact: true }),
+      ).toBeEnabled();
+    },
+  );
+});

@@ -6,9 +6,10 @@ const files = globSync([
   "AGENTS.md",
   "CLAUDE.md",
   "DEVELOPMENT.md",
+  "README.md",
   "README.ja.md",
   "docs/**/*.md",
-  "guides/*.ja.md",
+  "guides/*.md",
   "verification/**/*.md",
   ".forgejo/*.md",
 ])

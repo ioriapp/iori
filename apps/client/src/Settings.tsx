@@ -971,6 +971,7 @@ function SettingsContent({
             <SettingsDirtyContext.Provider value={reportDirty}>
               {scope === "updates" ? (
                 <UpdateSettings
+                  language={language}
                   focusKey={focusUpdate}
                   t={t}
                   onOpenTerminal={onOpenTerminal}

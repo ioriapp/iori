@@ -8,6 +8,7 @@
 | ページと章       | `page-layout.tsx` の `PageBody`、`PageHeader`、章を並べる親の中に `SettingsChapter` → `SettingsSection` | 章の境界に罫線を追加                  |
 | 編集・保存       | `FieldRow`、`SectionSave`、`UnsavedChangesDialog`                                                       | 画面別の保存欄                        |
 | 操作・入力       | `Button`、行内の操作は `ItemButton`、`Input`、`Textarea`、`Select`、`Switch`、`Checkbox`、`Radio`       | HTMLのbutton・input・selectを直接記述 |
+| 値のコピー       | `CopyBlock`。URLや1行のコマンドは右端、複数行のコードは右上にコピーアイコンを置く                       | コピー専用の見出し行やテキストボタン  |
 | タブ・ダイアログ | `Tabs`、`Dialog`、`DialogContent`、`DialogHeader`、`DialogBody`、`DialogFooter`                         | 画面別の色や角丸                      |
 | 状態・再試行     | `Badge`、`StatusIndicator`、`AsyncState`、`LoadRecovery`                                                | 状態を色だけで表示                    |
 
@@ -18,6 +19,7 @@
 - 親・子・単独のCLIの題名と補助行には `workConversationTitle` と `workConversationDetail`、経過時間には `workElapsed`、会話の右端の「…」には `workRowMenu` を使う。
 - worktree・フォルダー・会話・Terminalの「…」はすべて `icon-xs` に揃える。親の直下のBoardは `ItemButton` の `row` と `workSingleLine` で1行にする。
 - `Button` の標準サイズは `default`（28px）。操作が密集する行では `xs`（24px）を使う。アイコンのみの場合はそれぞれ `icon`、`icon-xs` を使う。
+- `CopyBlock` は[GeistのSnippet](https://vercel.com/geist/snippet)と[shadcn/uiのInput Group](https://ui.shadcn.com/docs/components/radix/input-group#inputgroupbutton)に合わせ、値とコピー操作を同じ行に置く。複数行では[shadcn/uiのコードブロック](https://github.com/shadcn-ui/ui/blob/main/apps/v4/components/copy-button.tsx)に合わせる。長い値は本文だけを横にスクロールし、アイコンの位置は固定する。画面に収まらない文字がある側だけ、本文の端をフェードさせる。「接続を確認」など別の操作は枠の外に置く。
 - タッチ操作では `Button` の透明な余白で[タップ領域](ui.md#画面の骨組み)を確保する。「行の高さ」に合わせる一覧行は `mobile` と `pointer-coarse` の両方で `min-h-touch`、仮想一覧の計測には `LIST_ROW_PROBE_CLASS` と `useRowHeight` を使う。ダイアログ下部は `DialogFooter` で44pxを確保する。
 - `AsyncState` の[0件表示](ui.md#内容の状態)は、画面・ペイン全体では中央揃え、設定の章や見出しの下のセクション内では左揃えにする。
 

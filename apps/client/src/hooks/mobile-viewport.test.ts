@@ -21,7 +21,7 @@ test("横向きのスマホでは Web と Android ともにモバイル表示を
   }
 });
 
-test("デスクトップアプリのウィンドウは高さだけでモバイル表示に切り替えない", () => {
+test("Clientのウィンドウは高さだけでモバイル表示に切り替えない", () => {
   const allowShortScreen = usesShortScreen(
     false,
     "Mozilla/5.0 (Windows NT 10.0)",

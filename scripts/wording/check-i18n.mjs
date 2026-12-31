@@ -72,6 +72,18 @@ export function checkAllTranslations(source, glossary) {
   return checkEntries(source, glossary);
 }
 
+// コマンド（iori preview など）と実行ファイル名（iori-web）は製品名と区別する。
+function hasExtraSpace(text) {
+  return (
+    /(?:\b(?:Host|WebUI|Client|Terminal|iori)|\{(?:name|hostName)\}) +(?:の|を|が|は|に|で|と|から|へ|も)/u.test(
+      text,
+    ) ||
+    /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}] +(?:Host|WebUI|Client|Terminal|iori(?!-| [a-z]))\b/u.test(
+      text,
+    )
+  );
+}
+
 function checkEntries(source, glossary, previous) {
   const terms = readTerms(glossary);
   const entries = [];
@@ -80,10 +92,18 @@ function checkEntries(source, glossary, previous) {
     if (previous?.get(key) === text) continue;
     const pair = `${JSON.stringify(key)} → ${JSON.stringify(text)}`;
     entries.push(pair);
-    for (const { banned, use } of findTerms(text, terms)) {
+    for (const { banned, use } of findTerms(`${key}\n${text}`, terms)) {
       errors.push(`${pair}（${banned} → ${use}）`);
     }
     const label = text.trim();
+    if (label === "開発") {
+      errors.push(`${pair}（開発 → 開発バージョン）`);
+    }
+    if (hasExtraSpace(text)) {
+      errors.push(
+        `${pair}（日本語と製品名や名前の間の半角スペースを削除してください）`,
+      );
+    }
     if (
       Array.from(label).length <= 20 &&
       /(?:ない|ません)$/u.test(label) &&

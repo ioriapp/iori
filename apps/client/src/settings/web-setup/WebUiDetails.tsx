@@ -495,20 +495,22 @@ export function WebUiDetails({
               </SettingsSection>
               <SettingsSection title={t("WebUI URL")}>
                 {url && (
-                  <CopyValue value={url} label="Copy URL" t={t}>
-                    <Button
-                      variant="outline"
-                      disabled={!live || disabled}
-                      onClick={() =>
-                        void run("check", async () => {
-                          setVerify(await check());
-                          setChecked(true);
-                        })
-                      }
-                    >
-                      {t("Check connection")}
-                    </Button>
-                  </CopyValue>
+                  <div>
+                    <CopyValue value={url} label="Copy URL" t={t}>
+                      <Button
+                        variant="outline"
+                        disabled={!live || disabled}
+                        onClick={() =>
+                          void run("check", async () => {
+                            setVerify(await check());
+                            setChecked(true);
+                          })
+                        }
+                      >
+                        {t("Check connection")}
+                      </Button>
+                    </CopyValue>
+                  </div>
                 )}
                 {checked && verify === "ok" && (
                   <p
@@ -561,7 +563,7 @@ export function WebUiDetails({
                     description={
                       !known &&
                       t(
-                        "You can’t open settings for this Host because it isn’t registered in this PC app.",
+                        "You can’t open settings for this Host because it isn’t registered in this Client.",
                       )
                     }
                   >

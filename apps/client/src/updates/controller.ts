@@ -1,7 +1,11 @@
 import { parseReleaseChannels } from "@iori/protocol";
 import { connection } from "../connection.ts";
 import { webUpdates, type WebUpdates } from "../web-session.ts";
-import type { Channels } from "./releases.ts";
+import {
+  effectiveHostChannel,
+  localHostChannel,
+  type Channels,
+} from "./releases.ts";
 import { useSyncExternalStore } from "react";
 import { native } from "../native.ts";
 
@@ -104,11 +108,16 @@ export function acceptWebStatus(web: WebUpdates) {
   change({ web, channels: web.channels, error: undefined });
   identifyWebHosts();
 }
-function wantsPrerelease() {
+function wantsPrerelease(channels: Channels | undefined = state.channels) {
   const snapshot = connection.getSnapshot();
-  return snapshot.connectedHosts.some(
-    (key) => snapshot.observedHosts[key]?.updateChannel === "prerelease",
-  );
+  return snapshot.connectedHosts.some((key) => {
+    const host = snapshot.observedHosts[key];
+    return (
+      !!host &&
+      effectiveHostChannel(host, channels, localHostChannel(key)) ===
+        "prerelease"
+    );
+  });
 }
 function refreshUnknownCoLocatedWebUi() {
   const snapshot = connection.getSnapshot();
@@ -153,17 +162,27 @@ export function checkUpdate(explicit = false): Promise<void> {
   checking = (async () => {
     try {
       if (native.isProductWeb) {
-        const web = await webUpdates.check(includePrerelease);
+        let web = await webUpdates.check(includePrerelease);
         acceptWebStatus(web);
+        receivedChannels = true;
+        if (!includePrerelease && wantsPrerelease(web.channels)) {
+          web = await webUpdates.check(true);
+          acceptWebStatus(web);
+        }
 
         return;
       }
       if (!state.options?.foregroundOnly) {
-        const response = await native.releaseChannels(
-          development || includePrerelease,
+        const requestedPre = development || includePrerelease;
+        let parsed = parseReleaseChannels(
+          await native.releaseChannels(requestedPre),
         );
-        change({ channels: parseReleaseChannels(response) });
+        change({ channels: parsed });
         receivedChannels = true;
+        if (!requestedPre && wantsPrerelease(parsed)) {
+          parsed = parseReleaseChannels(await native.releaseChannels(true));
+          change({ channels: parsed });
+        }
       }
       if (!state.options) return;
       const available = await native.updateCheck(development);

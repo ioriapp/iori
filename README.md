@@ -4,7 +4,7 @@
 
 **Start Claude Code or Codex in iori on your Windows PC, Linux PC or Mac (Apple Silicon) and continue in the same terminal from Android or iPhone. With a single request to your Team, you can have Codex implement a change and Claude Code review it.**
 
-The desktop app and self-hosted WebUI (browser or PWA) connect to **iori Host** on your own machine. You don’t need an iori account or an iori-operated server.
+**iori Client** and the self-hosted WebUI (browser or PWA) connect to **iori Host** on your own machine. You don’t need an iori account or an iori-operated server.
 
 [**Install**](#install) · [**Self-hosted WebUI**](guides/self-hosted-webui.md) · [**Supported CLIs**](#supported-clis) · [**How it works**](#how-it-works)
 
@@ -35,7 +35,7 @@ A separate program, the Terminal daemon, runs your CLIs. They keep running when 
 
 ```mermaid
 flowchart LR
-  A["Desktop app"] <-->|"iroh · end-to-end encryption<br/>LAN, VPN or your own Relay"| H["iori Host<br/>Windows / Linux / macOS"]
+  A["iori Client"] <-->|"iroh · end-to-end encryption<br/>LAN, VPN or your own Relay"| H["iori Host<br/>Windows / Linux / macOS"]
   B["Browser or PWA"] -->|HTTPS| P["Reverse proxy"]
   P --> W["Self-hosted<br/>iori-web"]
   W <-->|iroh| H
@@ -80,7 +80,7 @@ You can also choose models for research, UI design, or acceptance testing based 
 
 ### Read task history
 
-Open a task from [Board or Records](guides/getting-started.md#read-task-history) to review requests, questions, answers, reports, and attachments in chronological order. On a wide screen, the message list and the selected message appear side by side. Choose **Open in a separate window** to compare a task with your work in the desktop app. In a desktop browser, this opens the history in full screen.
+Open a task from [Board or Records](guides/getting-started.md#read-task-history) to review requests, questions, answers, reports, and attachments in chronological order. On a wide screen, the message list and the selected message appear side by side. Choose **Open in a separate window** to compare a task with your work in iori Client. In a desktop browser, this opens the history in full screen.
 
 By default, the Host automatically deletes messages and attachments 90 days after you close the Orchestrator’s conversation. Decisions, reasons, input, statistics, and child Agents’ final screens remain available. You can change the retention period in [Host storage settings](guides/getting-started.md#manage-task-messages-and-attachments).
 
@@ -116,7 +116,7 @@ Connect **GitHub, Forgejo, or Gitea** to do the same with pull request (PR) revi
 
 ## Share Web Preview with an AI agent
 
-**Web Preview** opens a page from your Host’s development server in a desktop app or WebUI tab. Enable it in the Host settings to use it without forwarding ports or exposing the page publicly.
+**Web Preview** opens a page from your Host’s development server in a tab in iori Client or the WebUI. Enable it in the Host settings to use it without forwarding ports or exposing the page publicly.
 
 Share the tab with one agent running in the same worktree and give instructions while looking at the same page. Choose **View only** or **View and control**. Sharing lasts up to 15 minutes and stops immediately when you click or tap the page.
 
@@ -136,11 +136,11 @@ You can also share pages on the internet. Share only trusted pages, as the agent
 | macOS (Apple Silicon)                            | [Disk image (.dmg)](https://github.com/ioriapp/iori/releases/latest/download/iori-macos-arm64.dmg)                                                                                   |
 | Android, iPhone or desktop browser               | [Self-hosted WebUI (PWA)](guides/self-hosted-webui.md)                                                                                                                               |
 
-1. Install and open the desktop app. Follow the prompts to install iori Host on the same PC. The app connects automatically without an invitation code.
+1. Install and open iori Client. Follow the prompts to install iori Host on the same PC. The Client connects automatically without an invitation code.
 2. Install your preferred CLI on that PC and sign in. In the iori sidebar, choose **Add folder** to open your project, select the CLI on the start screen, and send your first request.
-3. To continue on your phone, [set up the WebUI](guides/self-hosted-webui.md) under **Settings → Mobile and WebUI** in the desktop app. Select the Host on this PC. Check the box to add the Host on this PC and select **Install and invite**. Scan the invitation QR code once with your phone’s camera, enter a device name and register. You can then add iori to your home screen. On iPhone, enable push notifications in the Home Screen app.
+3. To continue on your phone, [set up the WebUI](guides/self-hosted-webui.md) under **Settings → Mobile and WebUI** in iori Client. Select the Host on this PC, then select **Install and invite**. The WebUI automatically adds the selected Host. Scan the invitation QR code once with your phone’s camera, enter a device name and register. You can then add iori to your home screen. On iPhone, enable push notifications in the Home Screen app.
 
-**To keep working with your laptop closed**, use the Windows, Linux or macOS desktop app to [install the Host on an always-on Linux x64 server](guides/getting-started.md#install-over-ssh-from-the-desktop-app). Select that Host under **Settings → Mobile and WebUI** to install and manage the WebUI on the same server. Your phone can then control the server’s Host without going through the laptop. For the WebUI on Linux ARM64 or Docker, follow the [Docker Compose instructions](guides/self-hosted-webui.md#docker-compose).
+**To keep working with your laptop closed**, use iori Client on Windows, Linux or macOS to [install the Host on an always-on Linux x64 server](guides/getting-started.md#install-over-ssh-from-iori-client). Select that Host under **Settings → Mobile and WebUI** to install and manage the WebUI on the same server. Your phone can then control the server’s Host without going through the laptop. For the WebUI on Linux ARM64 or Docker, follow the [Docker Compose instructions](guides/self-hosted-webui.md#docker-compose).
 
 **Mac users** — Copy iori to Applications (`/Applications`) and open it from there. iori has no Apple Developer ID signature or notarization, so macOS may be unable to verify the developer on first launch. Choose [System Settings → Privacy & Security → Open Anyway](https://support.apple.com/102445) only after verifying that the app came from the official release and hasn’t been tampered with.
 
@@ -175,7 +175,7 @@ Add other CLIs in **AI Agents → Add CLI** using a [JSON definition](guides/cli
 
 ## More development tools
 
-On a PC, use **split panes** to follow several Agents side by side or stack their conversations vertically. While you chat with an Agent, use the next pane to read code in Files, review a diff in Git, or track the Team’s progress on the Board. In the desktop app, right-click a Files tab, an individual file tab, or a Git tab and choose `Move into New Window`.
+On a PC, use **split panes** to follow several Agents side by side or stack their conversations vertically. While you chat with an Agent, use the next pane to read code in Files, review a diff in Git, or track the Team’s progress on the Board. In iori Client, right-click a Files tab, an individual file tab, or a Git tab and choose `Move into New Window`.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/workspace-split-light.png">
@@ -183,9 +183,9 @@ On a PC, use **split panes** to follow several Agents side by side or stack thei
 </picture>
 
 - **Files** shows Git badges in the file tree and pauses autosave when external changes conflict with unsaved edits. Select **Show diff** to compare the two before reloading or overwriting the file. Open `README.md:10-20` from the terminal to highlight the relevant blocks in rendered Markdown. Download a folder as a ZIP file.
-- **External editors.** The desktop app opens files, folders, or specific lines locally or on a remote Host over SSH in VS Code and its variants or Zed, with additional local support for Sublime Text and JetBrains IDEs. This feature is unavailable on mobile and in the WebUI.
+- **External editors.** The Client opens files, folders, or specific lines locally or on a remote Host over SSH in VS Code and its variants or Zed, with additional local support for Sublime Text and JetBrains IDEs. This feature is unavailable on mobile and in the WebUI.
 - **Snippets and Quick Open.** Save frequently used prompts and commands, then search them across connected Hosts with `Ctrl+Shift+E` or the mobile key bar. Fill in placeholders like `{{name}}` each time you use a snippet. Keep secrets out of snippets because they’re stored on the Host. Press `Ctrl+Shift+K` to jump to a worktree, terminal, or PR across Hosts. Start typing to find Records, Automations, Teams, AI Agents, and Settings by Host, or Issues by repository.
-- **Ports and commands.** Each worktree gets 10 consecutive ports, with the first port in the `IORI_PORT` environment variable. Opening a remote `localhost` link in the desktop app forwards the port automatically. Save commands to run again or set commands to run after worktree creation and before removal.
+- **Ports and commands.** Each worktree gets 10 consecutive ports, with the first port in the `IORI_PORT` environment variable. Opening a remote `localhost` link in iori Client forwards the port automatically. Save commands to run again or set commands to run after worktree creation and before removal.
 - **Automations** start a CLI or Team on a schedule or via a LAN or VPN webhook. For **Once**, choose a future date and time. After it runs, you can edit its name or instructions while it stays disabled. After **Run now**, you can open the new conversation directly. When you enable the issue trigger in a Git repository, it runs when the account linked to the Host applies the specified label to an open issue.
 
 ## Guides

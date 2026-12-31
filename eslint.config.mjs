@@ -41,6 +41,15 @@ export default [
   },
   {
     files: ["apps/client/src/**/*.{jsx,tsx}"],
+    ignores: [
+      "apps/client/src/components/ui/**",
+      "**/*.{test,spec}.*",
+      "**/__tests__/**",
+    ],
+    rules: { "iori/no-raw-item-stack": "error" },
+  },
+  {
+    files: ["apps/client/src/**/*.{jsx,tsx}"],
     rules: { "iori/no-dynamic-dialog-frame": "error" },
   },
   {

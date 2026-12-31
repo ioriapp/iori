@@ -105,7 +105,7 @@ export function PreviewDialog({
   const alert = event.dialogType === "alert";
   return (
     <PageOverlay label={event.origin} onDismiss={onDismiss}>
-      <strong>{event.origin}</strong>
+      <p className="font-semibold text-foreground">{event.origin}</p>
       <p className="whitespace-pre-wrap">{event.message}</p>
       {event.dialogType === "prompt" && (
         <Input
@@ -398,7 +398,9 @@ export function PreviewRecovery({
       >
         {kind === "refused" ? (
           <>
-            <strong>{s.refused(failure.address)}</strong>
+            <p className="font-semibold text-foreground">
+              {s.refused(failure.address)}
+            </p>
             <p>{s.checkServer(hostName)}</p>
           </>
         ) : kind === "expired" ? (

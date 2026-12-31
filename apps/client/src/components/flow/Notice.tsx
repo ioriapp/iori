@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { cn } from "cn";
-import { Check, Info, TriangleAlert } from "lucide-react";
+import { Info, TriangleAlert } from "lucide-react";
 import { Button } from "../ui/button.tsx";
 import {
   Collapsible,
@@ -9,7 +9,7 @@ import {
   CollapsibleTrigger,
 } from "../ui/collapsible.tsx";
 import { Spinner } from "../ui/spinner.tsx";
-import { native } from "../../native.ts";
+import { CopyBlock } from "../CopyBlock.tsx";
 
 /** 短い名前は一まとまりにし、行幅に収まらない名前は折り返す。 */
 export function Name({ children }: { children: ReactNode }) {
@@ -231,81 +231,7 @@ export function Command({
   children: string;
   t: (key: string) => string;
 }) {
-  const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState(false);
-  const cleanup = useRef<(() => void) | undefined>(undefined);
-  const measure = (element: HTMLElement | null) => {
-    cleanup.current?.();
-    cleanup.current = undefined;
-    if (!element) return;
-    let mounted = true;
-    const update = () => {
-      element.dataset.right = String(
-        element.scrollLeft + element.clientWidth < element.scrollWidth - 1,
-      );
-      element.dataset.left = String(element.scrollLeft > 1);
-    };
-    const toEnd = () => {
-      if (mounted) {
-        element.scrollLeft = element.scrollWidth;
-        update();
-      }
-    };
-    const observer = new ResizeObserver(toEnd);
-    observer.observe(element);
-    void document.fonts.ready.then(toEnd);
-    element.addEventListener("scroll", update);
-    cleanup.current = () => {
-      mounted = false;
-      observer.disconnect();
-      element.removeEventListener("scroll", update);
-    };
-  };
-  useEffect(() => {
-    setCopied(false);
-    setCopyError(false);
-  }, [children]);
-  return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-      <code
-        className={cn(
-          "min-w-0 overflow-x-auto rounded-md border border-border-subtle bg-muted px-3 py-1.5 font-mono text-xs leading-relaxed whitespace-pre [font-variant-ligatures:none] [scrollbar-width:none]",
-          "data-[right=true]:[mask-image:linear-gradient(to_right,var(--foreground)_calc(100%-1.75rem),transparent)]",
-          "data-[left=true]:[mask-image:linear-gradient(to_right,transparent,var(--foreground)_1.75rem)]",
-          "data-[left=true]:data-[right=true]:[mask-image:linear-gradient(to_right,transparent,var(--foreground)_1.75rem,var(--foreground)_calc(100%-1.75rem),transparent)]",
-        )}
-        ref={measure}
-      >
-        {children}
-      </code>
-      <Button
-        variant="outline"
-        onClick={() => {
-          void native.clipboardWrite(children).then(
-            () => {
-              setCopied(true);
-              setCopyError(false);
-            },
-            () => {
-              setCopied(false);
-              setCopyError(true);
-            },
-          );
-        }}
-      >
-        {copied && <Check />}
-        {t("Copy")}
-      </Button>
-      {copyError && (
-        <p
-          role="alert"
-          className="col-span-full m-0 text-xs text-status-failed-text"
-        >
-          {t("Could not copy. Select the text and copy it.")}
-        </p>
-      )}
-    </div>
-  );
+  return <CopyBlock value={children} label="Copy" t={t} alignEnd />;
 }
 
 export function Summary({

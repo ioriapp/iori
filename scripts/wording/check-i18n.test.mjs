@@ -97,3 +97,62 @@ test("否定形の例外はキーと訳文が一致する場合に限る", () =>
   assert.match(errors[0], /No items to display/);
   assert.match(errors[1], /Disable saving/);
 });
+
+test("Clientの旧称を英語キーと日本語訳のどちらでも検出する", () => {
+  const source = `const japanese = {
+    "PC app": "iori Client",
+    "In the desktop app": "Clientで",
+    "Open Client": "PCアプリを開く",
+    "Update Client": "PC アプリを更新する",
+    Client: "デスクトップアプリ",
+    "In iori Client": "iori Clientで",
+  };`;
+  assert.deepEqual(checkAllTranslations(source, glossary).errors, [
+    '"PC app" → "iori Client"（PC app → iori Client・Client）',
+    '"In the desktop app" → "Clientで"（desktop app → iori Client・Client）',
+    '"Open Client" → "PCアプリを開く"（PCアプリ → iori Client・Client）',
+    '"Update Client" → "PC アプリを更新する"（PC アプリ → iori Client・Client）',
+    '"Client" → "デスクトップアプリ"（デスクトップアプリ → iori Client・Client）',
+  ]);
+});
+
+test("開発だけのラベルには開発バージョンを案内する", () => {
+  const source = `const japanese = {
+    Development: "開発",
+    "Development versions": "開発バージョン",
+    "Development files": "開発ファイル",
+  };`;
+  assert.deepEqual(checkTranslations(empty, source, glossary).errors, [
+    '"Development" → "開発"（開発 → 開発バージョン）',
+  ]);
+});
+
+test("製品名の前後と名前の後の余分な空白を検出し、正式名称や件数、コマンドは保つ", () => {
+  const source = `const japanese = {
+    Choose: "WebUI を有効にする Host を選ぶ",
+    Name: "{name} の WebUI",
+    Hosts: "操作できる Host",
+    Client: "Client から",
+    Terminal: "Terminal へ",
+    App: "iori も",
+    Online: "WebUI は停止しています。",
+    Correct: "別のHostでWebUIを有効にする…",
+    Product: "この PC、この Mac、OpenSSH クライアント、iori Client、iori Host",
+    Count: "通知 1件",
+    Command: "ページを iori preview snapshot で確認",
+  };`;
+  assert.deepEqual(
+    checkAllTranslations(source, glossary).errors.map(
+      (error) => error.split(" → ")[0],
+    ),
+    [
+      '"Choose"',
+      '"Name"',
+      '"Hosts"',
+      '"Client"',
+      '"Terminal"',
+      '"App"',
+      '"Online"',
+    ],
+  );
+});

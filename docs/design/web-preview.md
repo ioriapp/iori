@@ -5,7 +5,7 @@ PC・Android・[セルフホスト WebUI](self-hosted-webui.md) から、Host �
 ## 開き方
 
 - 対応 Host（`HostInfo.browserPreviewAvailable`）では、ブラウザを有効にする前から[「＋」](workspace-layout.md#タブと分割)で「Webプレビュー」を選べる。URL またはポート番号を入力するか、worktree に割り当てた `IORI_PORT` から始まる 10 ポートのうち、待ち受け中のポートを選ぶ。ポート番号だけなら `http://localhost:<port>/` を開く。
-- [Terminal](terminal.md#読む続ける) の `localhost` リンクは WebUI・Android でそのまま Webプレビュータブを開く。PC アプリは左クリックで従来どおり既定のブラウザを開く。右クリックメニューの「Webプレビューで開く」でタブを開ける。
+- [Terminal](terminal.md#読む続ける) の `localhost` リンクは WebUI・Android でそのまま Webプレビュータブを開く。Clientは左クリックで従来どおり既定のブラウザを開く。右クリックメニューの「Webプレビューで開く」でタブを開ける。
 - Terminal のリンクや新しいプレビューから同じ worktree で同じ URL を開くと、既に開いているタブへ移る。接続できないときは Host で開発サーバーが起動しているかを Terminal で確認し、ページを再読み込みできる。
 
 ## Host ごとの導入と削除

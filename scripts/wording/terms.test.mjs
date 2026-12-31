@@ -146,3 +146,31 @@ test("3つの表から自動修正と文脈判断の対象を読む", async () =
     ],
   );
 });
+
+test("Clientの旧称は文脈に応じて修正し、英語は単語単位で検出する", () => {
+  const terms = readTerms(readFileSync("docs/design/wording.md", "utf8"));
+  const names = [
+    "PCアプリ",
+    "PC アプリ",
+    "デスクトップアプリ",
+    "PC app",
+    "desktop app",
+  ];
+  for (const banned of names) {
+    assert.deepEqual(
+      terms.find((term) => term.banned === banned),
+      {
+        banned,
+        use: "iori Client・Client",
+        replaceable: false,
+      },
+    );
+  }
+  assert.deepEqual(
+    findTerms(
+      "PCアプリでPC アプリを更新する。デスクトップアプリ\nOpen the PC app. Desktop App\nRPC approval, desktop appearance, iori Client",
+      terms,
+    ).map(({ banned }) => banned),
+    names,
+  );
+});

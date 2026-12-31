@@ -7,13 +7,13 @@ ioriは、作業先のiori Hostへ手元のiori Clientから接続し、Agentと
 
 同じマシンでも別のマシンでも、ユーザーが開発内容を理解して続けられる。一人がPCとMobileを行き来する使い方を対象とし、ユーザー同士の共同操作は提供しない。
 
-PCアプリ（Client）とHostはWindows・Linux（x64）とmacOS（Apple Silicon）に対応する。AndroidとiPhoneでは[セルフホスト WebUI](design/self-hosted-webui.md)をブラウザまたはホーム画面のアプリ（PWA）として使う。WebUIはPCでも使える。AndroidアプリのAPK配布は終了し、[WebUIへの移行手順](../guides/self-hosted-webui.ja.md#android-アプリから移行する)を案内する。
+ClientとHostはWindows・Linux（x64）とmacOS（Apple Silicon）に対応する。AndroidとiPhoneでは[セルフホスト WebUI](design/self-hosted-webui.md)をブラウザまたはホーム画面のアプリ（PWA）として使う。WebUIはPCでも使える。AndroidアプリのAPK配布は終了し、[WebUIへの移行手順](../guides/self-hosted-webui.ja.md#android-アプリから移行する)を案内する。
 
-PCアプリの「設定」→「モバイルとWebUI」で登録済みのHostを選ぶと、そのマシンにWebUI（`iori-web`）を導入できる。Hostが同じマシンのWebUIを直接管理するため、リモートでもWebUI用のSSH接続は要らない。常時起動のマシンを選べば、ノートPCを閉じたあともスマートフォンから作業を続けられる。外部で管理する[Docker Compose](../guides/self-hosted-webui.ja.md#docker-compose)や手動導入の単体実行ファイルも使える。
+Clientの「設定」→「モバイルとWebUI」で登録済みのHostを選ぶと、そのマシンにWebUI（`iori-web`）を導入できる。Hostが同じマシンのWebUIを直接管理するため、リモートでもWebUI用のSSH接続は要らない。常時起動のマシンを選べば、ノートPCを閉じたあともスマートフォンから作業を続けられる。外部で管理する[Docker Compose](../guides/self-hosted-webui.ja.md#docker-compose)や手動導入の単体実行ファイルも使える。
 
-通常は1つのWebUIに複数のHostを登録する。登録したブラウザからはそのWebUIの全Hostを操作できる。同じマシンのHostの追加は既定でオフとする。予備や移行先として別のURLのWebUIも追加できる。ユーザー自身のLAN・VPN内で[HTTPSを設定](design/self-hosted-webui.md#webuiへのアクセス方法)し、招待のQRコードを1回読み取ってブラウザを登録する。モバイルでは登録後にホーム画面への追加を案内する。
+通常は1つのWebUIに複数のHostを登録する。登録したブラウザからはそのWebUIの全Hostを操作できる。ClientでWebUIを新規にセットアップすると、選んだHostが自動で追加される。予備や移行先として別のURLのWebUIも追加できる。ユーザー自身のLAN・VPN内で[HTTPSを設定](design/self-hosted-webui.md#webuiへのアクセス方法)し、招待のQRコードを1回読み取ってブラウザを登録する。モバイルでは登録後にホーム画面への追加を案内する。
 
-Tailscale Serveの転送先はWebUIと同じマシンの `127.0.0.1:<port>` に限る。PCアプリからのServe設定の参照は読み取り専用とする。「自分のHTTPS URL」では、リバースプロキシがWebUIと「同じマシン」（既定）なら `127.0.0.1:<port>`、「別のマシン」なら `0.0.0.0:<port>` でWebUIが接続を待ち受ける。「別のマシン」は信頼できるLANまたはVPN内で使い、ファイアウォールでプロキシからの接続だけを許可する。どちらのアクセス方法でも、Funnelによる公開を検出した場合は導入と招待を拒否する。
+Tailscale Serveの転送先はWebUIと同じマシンの `127.0.0.1:<port>` に限る。ClientからのServe設定の参照は読み取り専用とする。「自分のHTTPS URL」では、リバースプロキシがWebUIと「同じマシン」（既定）なら `127.0.0.1:<port>`、「別のマシン」なら `0.0.0.0:<port>` でWebUIが接続を待ち受ける。「別のマシン」は信頼できるLANまたはVPN内で使い、ファイアウォールでプロキシからの接続だけを許可する。どちらのアクセス方法でも、Funnelによる公開を検出した場合は導入と招待を拒否する。
 
 AgentはClaude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Buildの7つに正式対応し、他のCLIもHostに入っていれば起動でき、値で書いた定義ファイルで足せる。どのCLIもCLI自身の画面（PTY）で使え、チームを含むioriの主な機能を使える。出せないのは、CLIが外へ出さない値（トークン数の集計など）だけである。Clientや `iori-web` からHostにはLAN・VPN経由で接続し、直接接続できないときはユーザーが用意したRelayを使える。ブラウザから `iori-web` への接続にはRelayを使えない。複数Hostを同時に使える。
 
@@ -51,15 +51,15 @@ Clientの更新確認・取得・入替を変える時は[Clientの自己更新]
 
 ## 設定と更新
 
-[設定](design/settings.md)の上端には5つのタブを置く。PCアプリは「このデバイス」「Host」「ワークスペース」「モバイルとWebUI」「更新」、WebUIは「このブラウザ」「Host」「ワークスペース」「ブラウザ」「更新」とする。全体の設定は更新の有無にかかわらず、PCアプリでは「一般」、PCのWebUIでは「表示」、モバイルでは「このブラウザ」の一覧を開く。
+[設定](design/settings.md)の上端には5つのタブを置く。Clientは「このデバイス」「Host」「ワークスペース」「モバイルとWebUI」「更新」、WebUIは「このブラウザ」「Host」「ワークスペース」「ブラウザ」「更新」とする。全体の設定は更新の有無にかかわらず、Clientでは「一般」、PCのWebUIでは「表示」、モバイルでは「このブラウザ」の一覧を開く。
 
 PCの「Host」「ワークスペース」は左に一覧、右に選択中の詳細を表示する。設定で別のHostを選んでも作業画面のHostは切り替わらない。モバイルの各タブは一覧と詳細の最大2階層で、「ブラウザ」は1画面とする。
 
 Hostの詳細は「接続」「デバイス」「連携」「Webプレビュー」「バージョン」と末尾の「一覧から削除」、ワークスペースの詳細は「コマンド」「ファイル」「Git」（Gitリポジトリのみ）をそれぞれ1ページに並べる。長い詳細はヘッダーの「目次」から各節へ移動できる。節ごとに保存でき、複数の節に未保存の変更がある状態で画面を離れるときは「すべて保存」「保存しない」「キャンセル」を選べる。
 
-設定の歯車と「更新」タブで更新を知らせる。PCアプリと各Hostは導入先ごとに安定・開発のチャネルを選び、署名済みの一覧にある最新のリリースへ独立して更新できる。同居するWebUIはHostと同じチャネルでまとめて更新する。更新できる項目の下に、最新の項目も折りたたまず表示する。
+設定の歯車と「更新」タブで更新を知らせる。Clientと各Hostは導入先ごとに安定バージョンと開発バージョンのどちらを受け取るか選び、署名済みの一覧にある最新のリリースへ独立して更新できる。同居するWebUIはHostと同じチャネルでまとめて更新する。更新できる項目の下に、最新の項目も折りたたまず表示する。
 
-[すべて更新](design/host-update.md#すべて更新)では作業の停止が必要な場合に限り、始める前に一度だけ確認する。ほかのマシンを先に更新し、操作中のPCアプリやWebUIを最後に再起動する。Dockerやサービス管理外の単体実行ファイルには「更新方法」を表示する。
+[すべて更新](design/host-update.md#すべて更新)では作業の停止が必要な場合に限り、始める前に一度だけ確認する。ほかのマシンを先に更新し、操作中のClientやWebUIを最後に再起動する。Dockerやサービス管理外の単体実行ファイルには「更新方法」を表示する。
 
 ## 対象と画面
 
@@ -73,14 +73,14 @@ PCのサイドバーとモバイル（PWAを含む）の最初の画面では、
 
 [スニペット](design/snippets.md)では、よく使うプロンプトやコマンドを名前で検索し、CLIやシェルの入力に挿入して送信前に編集できる。
 
-[Webプレビュー](design/web-preview.md)では、Hostで起動した開発サーバーのページをPCアプリやWebUIからタブで確認・操作できる。Hostごとに必要なときだけ有効にする。WebUIではTerminalの `localhost` リンクから、PCアプリではリンクの右クリックメニューから開ける。既定ではAgentと共有しない。ユーザーは同じworktreeで起動中のAgentを1つ選び、「表示のみ」か「表示と操作」を指定して[タブを共有](design/web-preview.md#agentと共有)できる。共有は別タブからも停止でき、開始から15分で自動終了する。
+[Webプレビュー](design/web-preview.md)では、Hostで起動した開発サーバーのページをClientやWebUIからタブで確認・操作できる。Hostごとに必要なときだけ有効にする。WebUIではTerminalの `localhost` リンクから、Clientではリンクの右クリックメニューから開ける。既定ではAgentと共有しない。ユーザーは同じworktreeで起動中のAgentを1つ選び、「表示のみ」か「表示と操作」を指定して[タブを共有](design/web-preview.md#agentと共有)できる。共有は別タブからも停止でき、開始から15分で自動終了する。
 
 [Quick Open](design/workspace-layout.md#quick-open)では、Hostをまたいで作業を探せる。検索語を入力すると、HostごとのRecords・Automations・Teams・AI Agents・設定と、リポジトリごとのIssuesも候補に含める。PCではサイドバーのボタンとキーボードショートカットのどちらでも、画面中央の上寄りに広く開き、長い目標や複数の候補を見比べられる。
 画面構造・配置・最大化・Mobileの移動を変える時は[画面の構成と移動](design/workspace-layout.md)、worktreeの作成・削除を変える時は[worktreeとフォルダー](design/worktrees.md)を読む。
 
 ファイルの一覧・表示・編集・参照を変える時は[Files View](design/files-view.md)、差分・履歴・Gitの書き込み操作とサイドバーのPR・CIのアイコンを変える時は[Git View](design/git-view.md)、ForgeのPR・CI統合画面とIssueの画面、Hostの設定の「連携」、Issueから始める操作、Agent向けのForgeコマンドを変える時は[Forgeとの連携](design/forge.md)、シェル・入力・終了を変える時は[Terminal](design/terminal.md)、スマホでの入力欄・キーの帯・画像・選択・文字の大きさを変える時は[スマホでのTerminalとCLIの画面](design/mobile-terminal.md)を読む。Filesでは開いたフォルダー内でファイル・フォルダーの作成・名前の変更・複製・削除・移動、テキストファイルの編集・自動保存・競合時の差分確認、アップロード・ダウンロードができる。Gitでは作業ツリーとブランチ全体の連続差分の検索・レビュー・行コメントのAgent送信に加え、日常的な書き込み操作（stage・unstage・変更の破棄・commit・fetch・pull・push）ができる。Forge連携ではPR・CI統合画面からPRの概要・変更ファイル・レビューコメントの確認、PRの作成とDraftの解除、CIログ検索・再実行・キャンセル、失敗やレビューコメントのAgent（チーム時は親のみ）への送信ができる。
 
-PCアプリでは、サイドバー・Files・Git・Terminalからファイルやフォルダーを[外部エディターで開ける](design/files-view.md#外部エディターで開く)。このPCで自動検出した対応エディターから選び、同じPCのHostなら直接、リモートHostならエディターのSSH接続で開く。[既定のエディターとHostごとのSSHの接続先](design/settings.md#外部エディター)はこのPCに保存する。WebUIとモバイルではこの操作と設定を表示しない。
+Clientでは、サイドバー・Files・Git・Terminalからファイルやフォルダーを[外部エディターで開ける](design/files-view.md#外部エディターで開く)。このPCで自動検出した対応エディターから選び、同じPCのHostなら直接、リモートHostならエディターのSSH接続で開く。[既定のエディターとHostごとのSSHの接続先](design/settings.md#外部エディター)はこのPCに保存する。WebUIとモバイルではこの操作と設定を表示しない。
 
 CLIの一覧・追加・同時実行の上限と、チームの入口を変える時は[AI Agents/Teams](design/agents-and-teams.md)、正式対応でないCLIを定義ファイルで足す仕組みを変える時は[CLIの定義ファイル](design/cli-definitions.md)を読む。
 

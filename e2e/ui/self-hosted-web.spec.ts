@@ -318,7 +318,7 @@ test(
     ).toHaveCount(0);
     await expect(page.getByText(/clipboard access/i)).toHaveCount(0);
     const issue = page.getByText(
-      "In the PC app, open Mobile and WebUI and choose Invite a new browser.",
+      "In iori Client, open Mobile and WebUI and choose Invite a new browser.",
     );
     await expect(issue).toBeVisible();
     const cli = page.getByText(/run iori-web invite/);
@@ -393,7 +393,7 @@ test(
     await page.getByRole("button", { name: "Invite a new browser" }).click();
     const link = await page
       .getByLabel("Invitation link", { exact: true })
-      .inputValue();
+      .innerText();
     await page.locator('[data-iori-action="settings-close"]').click();
     const alreadyRegistered = await page.context().newPage();
     await alreadyRegistered.goto(link);
@@ -539,17 +539,17 @@ test(
     const invite = page.getByRole("button", { name: "Invite a new browser" });
     const link = page.getByLabel("Invitation link", { exact: true });
     await invite.click();
-    const first = await link.inputValue();
+    const first = await link.innerText();
     const context = await browser.newContext({ locale: "en-US" });
     try {
       const second = await context.newPage();
       await register(second, first, "Desk");
       await revokeCurrentBrowser(second, "register it with a new invitation");
       await invite.click();
-      await expect(link).not.toHaveValue(first);
+      await expect(link).not.toHaveText(first);
       await second
         .getByLabel("Invitation", { exact: true })
-        .fill(await link.inputValue());
+        .fill(await link.innerText());
       await second.getByLabel("Device name").fill("Tablet");
       const events: string[] = [];
       second.on("response", (response) => {
@@ -924,8 +924,8 @@ test(
     ).toBeVisible();
     const url = await page
       .getByLabel("Invitation link", { exact: true })
-      .inputValue();
-    await expect(page.getByLabel("Invitation", { exact: true })).toHaveValue(
+      .innerText();
+    await expect(page.getByLabel("Invitation", { exact: true })).toHaveText(
       new URLSearchParams(new URL(url).hash.slice(1)).get("invite")!,
     );
 

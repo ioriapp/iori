@@ -188,7 +188,6 @@ export type {
   WorkspaceFilesSettings,
 } from "./host-values.ts";
 export {
-  hostUpdateChannel,
   DEFAULT_FILES_EXCLUDE,
   FILES_EXCLUDE_MAX_ENTRIES,
   FILES_EXCLUDE_MAX_PATTERN_LENGTH,
