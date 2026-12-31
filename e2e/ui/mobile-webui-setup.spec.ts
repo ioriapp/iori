@@ -1,10 +1,19 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { openPath, launch } from "./fixtures/journeys.ts";
 import type { Locator, Page } from "@playwright/test";
-import { test, expect, registerWebBrowser, type App } from "./fixtures/test.ts";
+import {
+  test,
+  expect,
+  registerWebBrowser,
+  registerWebHost,
+  type App,
+} from "./fixtures/test.ts";
 
 const desktop = { tag: ["@desktop", "@web-only"] };
 const publicUrl = "https://workstation.example.ts.net:8443";
 const localPort = 8792;
-const allInterfacesPort = 8793;
+const allInterfacesPort = localPort;
 const target = `http://127.0.0.1:${localPort}`;
 const forwardingGuide =
   "Forward to this address. Keep the Host header, enable WebSockets for /ws and limit access to a trusted LAN or VPN.";
@@ -13,22 +22,14 @@ const removeCommand = "tailscale serve --https=8443 --set-path=/ off";
 const button = (root: Page | Locator, name: string) =>
   root.getByRole("button", { name, exact: true });
 
-const destination = "dev@builder";
-const remoteUrl = "https://builder.example.ts.net:8443";
-const lingerCommand = "sudo loginctl enable-linger dev";
-const remoteName = "Remote Linux server (SSH)";
-
+import { releaseSource } from "./fixtures/update-source.ts";
 async function openSetup(
   page: Page,
   app: App,
   installed = false,
-  remote?: "saved" | "new" | "arm64",
+  sameName = false,
 ) {
-  const host = {
-    publicKey: app.hostKey,
-    hostName: "Workstation",
-    connectionScope: "loopback",
-  };
+  const host = { publicKey: app.hostKey, hostName: app.hostName };
   const browser = {
     id: "phone",
     name: "iPhone Safari",
@@ -36,14 +37,8 @@ async function openSetup(
     lastUsedAt: Date.UTC(2026, 3, 15),
   };
   const state = {
-    connections: [] as string[],
-    actions: [] as string[],
-    removed: [] as string[],
-    remoteInstalled: remote === "saved",
-    foreground: true,
     installed,
     running: installed,
-    updated: false,
     added: false,
     failAdd: false,
     funnel: false,
@@ -51,308 +46,146 @@ async function openSetup(
     shared: false,
     statusReadError: false,
     controlError: false,
-    sameName: false,
     verification: "ok",
     url: publicUrl,
-    port: localPort,
     ipv4Addresses: [] as string[],
     listenScope: "loopback",
     invitations: 0,
     registered: installed,
     cancelled: false,
     expired: false,
+    deleteData: undefined as boolean | undefined,
   };
-  const server = {
-    kind: "ssh",
-    id: "builder",
-    sshDestination: destination,
-    publicUrl: remoteUrl,
-    lastCheckedAt: Date.UTC(2026, 5, 1),
-  };
-  function remoteStatus() {
-    return {
-      supported: true,
-      installed: true,
-      running: true,
-      clientVersion: "0.1.200",
-      updateAvailable: false,
-      publicUrl: remoteUrl,
-      listen: `127.0.0.1:${localPort}`,
-      manualInstallDetected: false,
-      hosts: [],
-      localHost: { publicKey: app.hostKey, hostName: app.hostName },
-    };
-  }
-  function remoteServe() {
-    return {
-      installed: true,
-      loggedIn: true,
-      suggestedLocalPort: localPort,
-      recommendedCommand: serveCommand,
-      existingRules: [],
-      otherHttpsServicesOnHost: false,
-      funnelOnTarget: state.funnel,
-      foregroundOnlyOnTarget: state.foreground,
-      matchedRule: {
-        publicUrl: remoteUrl,
-        httpsPort: 8443,
-        target,
-        funnel: state.funnel,
-        persistence: state.foreground ? "foreground" : "background",
-      },
-    };
-  }
-  function invitation(url: string) {
-    const code = `abcDEFghij0123456789abcdef0123456789abCde_${++state.invitations}`;
-    return {
-      id: code,
-      code,
-      inviteUrl: `${url}/#invite=${code}`,
-      expiresAt: Date.now() + 600000,
-    };
-  }
-  function reply(command: string, args: Record<string, unknown>) {
-    switch (command) {
-      case "targets_list":
-        return [
-          ...(state.installed ? [{ id: "local", kind: "local" }] : []),
-          ...(state.remoteInstalled ? [server] : []),
-        ];
-      case "ssh_connect":
-        state.connections.push(String(args.destination));
-        return {
-          ...args,
-          os: "linux",
-          arch: remote === "arm64" ? "arm64" : "x64",
-          user: "dev",
-          ipv4Addresses: ["192.0.2.42"],
-          systemdAvailable: true,
-          linger: remote === "new" ? "disabled" : "enabled",
-          lingerCommand,
-          installed: state.remoteInstalled,
-          running: state.remoteInstalled,
-          manualInstallDetected: false,
-          status: state.remoteInstalled ? remoteStatus() : undefined,
-          tailscale: remoteServe(),
-        };
-      case "ssh_disconnect":
-        return;
-      case "verify_public_url":
-        return args.publicUrl === remoteUrl ? "ok" : "different_service";
-      case "ssh_tailscale_status":
-        return remoteServe();
-      case "ssh_install":
-        expect(args.options).toEqual({
-          publicUrl: remoteUrl,
-          localPort,
-          accessMode: "tailscale",
-          listenScope: "loopback",
-        });
-        state.remoteInstalled = true;
-        return {
-          target: server,
-          status: remoteStatus(),
-          linger: "disabled",
-          lingerCommand,
-        };
-      case "ssh_action":
-        state.actions.push(String(args.action));
-        if (args.action === "status") return remoteStatus();
-        if (args.action === "browsers_list") return { browsers: [browser] };
-        if (args.action === "invite_create") return invitation(remoteUrl);
-        if (args.action === "invite_status") return { status: "pending" };
-        throw new Error(String(args.action));
-      case "target_remove":
-        state.removed.push(String(args.targetId));
-        return;
-      case "status":
-        return {
-          supported: true,
-          installed: state.installed,
-          running: state.running,
-          controlError: state.running && state.controlError,
-          version: state.installed
-            ? state.updated
-              ? "0.1.200"
-              : "0.1.199"
-            : undefined,
-          clientVersion: "0.1.200",
-          updateAvailable: state.installed && !state.updated,
-          publicUrl: state.installed ? state.url : undefined,
-          listen: state.installed
-            ? `${state.listenScope === "any" ? "0.0.0.0" : "127.0.0.1"}:${state.port}`
-            : undefined,
-          manualInstallDetected: true,
-          localHost: host,
-          hosts: state.added ? [host] : [],
-        };
-      case "tailscale_status":
-        return {
-          ipv4Addresses: state.ipv4Addresses,
-          installed: true,
-          loggedIn: !state.statusReadError,
-          statusReadError: state.statusReadError,
-          dnsName: new URL(publicUrl).hostname,
-          suggestedLocalPort: state.installed
-            ? state.port
-            : args.listenScope === "any"
-              ? allInterfacesPort
-              : localPort,
-          recommendedHttpsPort: 8443,
-          recommendedCommand: serveCommand,
-          existingRules: [],
-          otherHttpsServicesOnHost: state.shared,
-          funnelOnTarget: state.funnel,
-          matchedRule:
-            state.matched && (state.installed || args.localPort === localPort)
+  const status = () => ({
+    installed: state.installed,
+    running: state.running,
+    version: "0.1.198",
+    publicUrl: state.url,
+    listen:
+      (state.listenScope === "loopback" ? "127.0.0.1" : "0.0.0.0") +
+      ":" +
+      localPort,
+    bootId: "boot",
+    hosts: state.added ? [host] : [],
+    coLocatedHost: host,
+    coLocatedHostAdded: state.added,
+    controlError: state.running && state.controlError,
+  });
+  await releaseSource(page, app, "0.1.206", {
+    installed,
+    verify: () => state.verification,
+    request: (method, args) => {
+      switch (method) {
+        case "webUi.tailscale.status":
+          return {
+            installed: true,
+            loggedIn: true,
+            ipv4Addresses: state.ipv4Addresses,
+            statusReadError: state.statusReadError,
+            suggestedLocalPort: localPort,
+            recommendedHttpsPort: 8443,
+            recommendedCommand: serveCommand,
+            existingRules: [],
+            otherHttpsServicesOnHost: state.shared,
+            funnelOnTarget: state.funnel,
+            matchedRule: state.matched
               ? {
                   publicUrl: state.url,
                   httpsPort: Number(new URL(state.url).port || 443),
                   target,
                   funnel: state.funnel,
+                  persistence: "background",
                 }
               : undefined,
-        };
-      case "install":
-        state.url = String(args.publicUrl);
-        state.listenScope = String(args.listenScope);
-        state.port = Number(args.localPort);
-        state.installed = state.running =
-          state.port ===
-          (state.listenScope === "any" ? allInterfacesPort : localPort);
-        break;
-      case "change_url":
-        state.url = String(args.publicUrl);
-        state.listenScope = String(args.listenScope);
-        break;
-      case "add_local_host":
-        state.added = state.running;
-        return { host, alreadyRegistered: false };
-      case "verify_url":
-        return state.verification;
-      case "invite_create":
-        return invitation(state.url);
-      case "invite_status":
-        if (state.expired) return { status: "expired" };
-        return state.registered && state.invitations === 1
-          ? { status: "registered", browser }
-          : { status: "pending" };
-      case "invite_cancel":
-        state.cancelled = !!args.id;
-        return { cancelled: state.cancelled };
-      case "browsers_list":
-        if (state.sameName)
-          return [
-            browser,
-            {
-              ...browser,
-              id: "tablet",
-              createdAt: Date.UTC(2026, 4, 15),
-              lastUsedAt: Date.UTC(2026, 5, 15),
-            },
-          ];
-        return state.registered ? [browser] : [];
-      case "browsers_revoke":
-        state.registered = args.id !== browser.id;
-        return !state.registered;
-      case "update":
-        state.updated = true;
-        break;
-      case "stop":
-        state.running = false;
-        break;
-      case "start":
-        state.running = true;
-        break;
-      case "restart":
-        state.running = true;
-        state.verification = "ok";
-        break;
-      case "uninstall":
-        state.running = state.installed = false;
-        return args.deleteData === false ? { removeCommand } : {};
-      default:
-        throw new Error(command);
-    }
-  }
-  const bridgeUrl = new URL(app.url).searchParams.get("iori-bridge")!;
-  await page.routeWebSocket(bridgeUrl, (socket) => {
-    const bridge = socket.connectToServer();
-    let initial: number;
-    socket.onMessage((message) => {
-      const { id, command, args } = JSON.parse(String(message)) as {
-        id: number;
-        command: string;
-        args: Record<string, unknown>;
-      };
-      if (command === "native_initial_state") initial = id;
-      if (command === "native_ssh_candidates") {
-        socket.send(JSON.stringify({ id, result: [destination] }));
-      } else if (remote === "saved" && command === "native_web_setup_status") {
-        socket.send(JSON.stringify({ id, error: "unavailable" }));
-      } else if (
-        command === "native_web_setup_add_local_host" &&
-        state.failAdd
-      ) {
-        socket.send(JSON.stringify({ id, error: "add_failed" }));
-      } else if (command.startsWith("native_web_setup_")) {
-        socket.send(
-          JSON.stringify({
-            id,
-            result: reply(command.slice("native_web_setup_".length), args),
-          }),
-        );
-      } else bridge.send(message);
-    });
-    bridge.onMessage((message) => {
-      if (remote === "new") {
-        const response = JSON.parse(String(message)) as {
-          id?: number;
-          result?: { hosts: { sshDestination?: string }[] };
-        };
-        if (response.id === initial && response.result) {
-          response.result.hosts[0].sshDestination = destination;
-          socket.send(JSON.stringify(response));
-          return;
-        }
+          };
+        case "webUi.setup":
+        case "webUi.changeUrl":
+          state.installed = state.running = true;
+          state.url = String(args.publicUrl);
+          state.listenScope = String(args.listenScope);
+          if (args.addCoLocatedHost) state.added = true;
+          return status();
+        case "webUi.status":
+          return status();
+        case "webUi.host.add":
+          if (state.failAdd) return new Error("add_failed");
+          state.added = true;
+          return status();
+        case "webUi.start":
+        case "webUi.restart":
+        case "webUi.stop":
+          state.running = method !== "webUi.stop";
+          return status();
+        case "webUi.uninstall":
+          state.deleteData = Boolean(args.deleteData);
+          state.installed = false;
+          return { removeCommand };
+        case "webUi.invite.create":
+          state.invitations++;
+          return {
+            id: "invite",
+            code: "abc",
+            inviteUrl: state.url + "/#invite=abc",
+            expiresAt: Date.now() + 600000,
+          };
+        case "webUi.invite.status":
+          return state.expired
+            ? { status: "expired" }
+            : state.registered && state.invitations === 1
+              ? { status: "registered", browser }
+              : { status: "pending" };
+        case "webUi.invite.cancel":
+          state.cancelled = true;
+          return { cancelled: true };
+        case "webUi.browsers.list":
+          return {
+            browsers: state.registered
+              ? sameName
+                ? [
+                    browser,
+                    {
+                      ...browser,
+                      id: "phone2",
+                      createdAt: Date.UTC(2026, 4, 15),
+                      lastUsedAt: Date.UTC(2026, 5, 15),
+                    },
+                  ]
+                : [browser]
+              : [],
+          };
+        case "webUi.browsers.revoke":
+          if (args.id === "phone2") sameName = false;
+          else state.registered = false;
+          return {};
+        default:
+          throw new Error(method);
       }
-      socket.send(message);
-    });
+    },
   });
   await app.open(page);
   await button(page, "Settings").click();
   await page
     .getByRole("tab", { name: "Mobile and WebUI", exact: true })
     .click();
+  if (installed)
+    await expect(button(page, "Invite a new browser")).toBeEnabled();
   return state;
 }
 
 test(
-  "HostがないPCから別サーバーのガイドを開き、自分のHTTPS URLを指定できる",
+  "手動導入の手順を開き、自分のHTTPS URLを指定できる",
   desktop,
-  async ({ page, app }) => {
+  async ({ page, registeredApp: app }) => {
     await openSetup(page, app);
+    await page.getByRole("button", { name: /Install manually/ }).click();
+    await expect(page.getByText(/docker compose run/)).toBeVisible();
+    await page.getByRole("tab", { name: "Standalone binary" }).click();
+    await expect(page.getByText(/iori-web config set/)).toBeVisible();
     await expect(
-      page.getByText(/A manual installation was found/),
+      page.getByText("./iori-web invite", { exact: true }),
     ).toBeVisible();
-    await page
-      .context()
-      .route("**/guides/self-hosted-webui.md*", (route) =>
-        route.fulfill({ body: "" }),
-      );
-    for (const [label, anchor] of [
-      ["Manual installation", "#1-set-up-https-with-tailscale-serve"],
-      ["Docker Compose", "#docker-compose"],
-    ]) {
-      const opened = page.context().waitForEvent("page");
-      await button(page, label).click();
-      const guide = await opened;
-      await expect(guide).toHaveURL(
-        new RegExp("guides/self-hosted-webui.md" + anchor + "$"),
-      );
-      await guide.close();
-    }
-    await button(page, "This PC").click();
+    await page.keyboard.press("Escape");
+    await button(page, app.hostName).click();
     await page.getByRole("tab", { name: "My HTTPS URL" }).click();
     await expect(page.getByText(target)).toBeVisible();
     await page.getByRole("radio", { name: "Another machine" }).check();
@@ -388,10 +221,10 @@ test(
 test(
   "URL入力前に信頼を確認し、別のマシンからの転送を設定して同じURLで待機範囲を変更する",
   desktop,
-  async ({ page, app }) => {
+  async ({ page, registeredApp: app }) => {
     const state = await openSetup(page, app);
     state.ipv4Addresses = ["192.0.2.12", "198.51.100.7", "192.0.2.12"];
-    await button(page, "This PC").click();
+    await button(page, app.hostName).click();
     const manual = page.getByRole("tab", { name: "My HTTPS URL" });
     await manual.click();
     const trust = page.getByRole("checkbox", {
@@ -431,11 +264,10 @@ test(
     await button(page, "Install and invite").click();
     const invite = page.getByRole("dialog", { name: "Register a browser" });
     await expect(invite).toContainText("https://other.example/#invite=");
-    expect(state.listenScope).toBe("any");
+    expect(state.listenScope).toBe("all_ipv4");
     await page.keyboard.press("Escape");
-    const details = page.getByText(
-      `All IPv4 addresses (port ${allInterfacesPort})`,
-    );
+    await page.getByRole("tab", { name: /^WebUI / }).click();
+    const details = page.getByText(`0.0.0.0:${localPort}`);
     await expect(details).toBeVisible();
     await button(page, "More actions").click();
     await page.getByRole("menuitem", { name: "Change WebUI URL…" }).click();
@@ -458,32 +290,13 @@ test(
   },
 );
 
-test.describe("WebUI", () => {
-  test.use({ selfHostedWeb: true });
-
-  test(
-    "WebUIの設定にブラウザを表示し、PC用のセットアップを表示しない",
-    desktop,
-    async ({ page, app }) => {
-      await registerWebBrowser(page, app.url, "Desk");
-      await button(page, "Settings").click();
-      await expect(
-        page.getByRole("tab", { name: "Browsers", exact: true }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("tab", { name: "Mobile and WebUI", exact: true }),
-      ).toHaveCount(0);
-    },
-  );
-});
-
 test(
   "Serveの転送先を再確認し、Funnelを拒否して別ポートではCookie共有の確認を求める",
   desktop,
-  async ({ page, app, context }) => {
+  async ({ page, registeredApp: app, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const state = await openSetup(page, app);
-    await button(page, "This PC").click();
+    await button(page, app.hostName).click();
     await expect(
       page
         .getByRole("tablist", { name: "How to access the WebUI" })
@@ -523,10 +336,10 @@ test(
 test(
   "Tailscaleの状態を取得できないときはサインインを求めない",
   desktop,
-  async ({ page, app }) => {
+  async ({ page, registeredApp: app }) => {
     const state = await openSetup(page, app);
     state.statusReadError = true;
-    await button(page, "This PC").click();
+    await button(page, app.hostName).click();
     await expect(
       page.getByText(/Could not read the Tailscale status/),
     ).toBeVisible();
@@ -554,16 +367,18 @@ test(
       observer.observe(document, { subtree: true, childList: true });
     });
     const state = await openSetup(page, app);
-    state.failAdd = true;
-    await button(page, "This PC").click();
+
+    await button(page, app.hostName).click();
     await expect(page.getByText(serveCommand)).toBeVisible();
     state.matched = true;
     await button(page, "Check again").click();
     const add = page.getByRole("checkbox", {
-      name: /Add this .* Host “Workstation” to the WebUI \(optional\)/,
+      name: /Add this .* Host/,
     });
     await expect(add).not.toBeChecked();
     await add.check();
+    await add.uncheck();
+    state.failAdd = true;
     await expect(
       page.getByText(/Keep the invitation code private/),
     ).toBeVisible();
@@ -584,6 +399,7 @@ test(
     );
     await expect(button(dialog, "Copy invitation code")).toBeVisible();
     expect(state.invitations).toBe(1);
+    await button(dialog, "Add this Host").click();
     await expect(dialog).toContainText("Could not add this Host. Try again.");
     await expect(button(dialog, "Retry")).toBeEnabled();
     await qr.click();
@@ -595,6 +411,14 @@ test(
     state.registered = true;
     await expect(enlarged).toBeHidden();
     await expect(dialog).toContainText("iPhone Safari was registered.");
+    await expect(
+      dialog
+        .locator('[data-slot="dialog-footer"]')
+        .getByRole("button", { name: "Close", exact: true }),
+    ).toBeFocused();
+    await expect(
+      page.locator('[role="tablist"]').filter({ hasText: "Available Hosts" }),
+    ).toContainText("1 registered");
     await expect(dialog).not.toContainText("#invite=");
     await expect(qr).toHaveCount(0);
     await expect(dialog).toContainText("Could not add this Host. Try again.");
@@ -609,14 +433,15 @@ test(
       "All browsers and Home Screen apps using this registration will disconnect.",
     );
     await button(confirm, "Revoke registration").click();
-    await expect(button(page, "Open Devices")).toBeEnabled();
+    await page.getByRole("tab", { name: /Available Hosts/ }).click();
+    await expect(button(page, "Open Host settings")).toBeEnabled();
   },
 );
 
 test(
   "招待を閉じた後に登録が完了したら、開き直した結果画面から次のブラウザを招待できる",
   desktop,
-  async ({ page, app }) => {
+  async ({ page, registeredApp: app }) => {
     const state = await openSetup(page, app, true);
     state.registered = false;
     const open = button(page, "Invite a new browser");
@@ -639,7 +464,7 @@ test(
 test(
   "未使用の招待を開き直し、取消と期限切れの後は明示的に再発行する",
   desktop,
-  async ({ page, app }) => {
+  async ({ page, registeredApp: app }) => {
     const state = await openSetup(page, app, true);
     state.registered = false;
     await expect(
@@ -682,7 +507,7 @@ test(
 test(
   "転送先が異なる場合は発行を拒否し、証明書を確認できない場合は明示したときだけ発行する",
   desktop,
-  async ({ page, app }) => {
+  async ({ page, registeredApp: app }) => {
     const state = await openSetup(page, app, true);
     state.registered = false;
     state.verification = "redirect";
@@ -694,6 +519,7 @@ test(
     state.verification = "tls_error";
     await button(dialog, "Check again").click();
     await expect(dialog).toContainText("Check the HTTPS certificate");
+    await expect(button(dialog, "Change WebUI URL…")).toBeEnabled();
     expect(state.invitations).toBe(0);
     await issue.click();
     await expect(
@@ -704,45 +530,24 @@ test(
 );
 
 test(
-  "同名のブラウザを登録日時と最終使用日時で区別して登録解除を確認する",
-  desktop,
-  async ({ page, app }) => {
-    const state = await openSetup(page, app, true);
-    state.sameName = true;
-    await button(page, "Reload").click();
-    const phones = page
-      .getByRole("listitem")
-      .filter({ hasText: "iPhone Safari" });
-    await expect(phones).toHaveCount(2);
-    await button(
-      phones.filter({ hasText: "May" }),
-      "Revoke registration",
-    ).click();
-    const dialog = page.getByRole("dialog", {
-      name: /Revoke the registration for “iPhone Safari”/,
-    });
-    await expect(dialog).toContainText("Registered at May");
-    await expect(dialog).toContainText("Last used Jun");
-  },
-);
-
-test(
   "管理通信に失敗しても再確認・再起動・停止・アンインストールを選べる",
   desktop,
-  async ({ page, app }) => {
+  async ({ page, registeredApp: app }) => {
     const state = await openSetup(page, app, true);
+    await page.getByRole("tab", { name: /^WebUI / }).click();
     state.controlError = true;
     await button(page, "Restart").click();
     const warning = page
       .getByRole("alert")
       .filter({ hasText: "Could not check the WebUI status." });
-    await expect(button(warning, "Check again")).toBeVisible();
+    await expect(button(warning, "Retry")).toBeVisible();
     await expect(button(page, "Restart")).toBeEnabled();
     await button(page, "More actions").click();
     await page.getByRole("menuitem", { name: "Uninstall…" }).click();
     const dialog = page.getByRole("dialog", { name: "Uninstall the WebUI?" });
     await expect(button(dialog, "Uninstall")).toBeEnabled();
     await button(dialog, "Cancel").click();
+    await expect(button(page, "More actions")).toBeFocused();
     await button(page, "Stop").click();
     await expect(button(page, "Start")).toBeEnabled();
     await expect(warning).toHaveCount(0);
@@ -750,35 +555,25 @@ test(
 );
 
 test(
-  "WebUIの更新、停止、起動、再起動、URL確認、登録解除とデータを残すアンインストール",
-  desktop,
+  "構成図は左右・Home・End キーで移動し、起動停止とデータを残す撤去ができる",
+  { tag: ["@desktop", "@phone", "@web-only"] },
   async ({ page, registeredApp: app }) => {
     const state = await openSetup(page, app, true);
-    await expect(page.getByText("Running", { exact: true })).toBeVisible();
-    await expect(page.getByText("iPhone Safari")).toBeVisible();
-    await button(page, "Update").click();
-    await button(
-      page.getByRole("dialog", { name: "Update the WebUI?" }),
-      "Update",
-    ).click();
-    await expect(page.getByText("Version 0.1.200")).toBeVisible();
+    const browsers = page.getByRole("tab", { name: /Browsers.*registered/ });
+    await expect(browsers).toHaveAttribute("aria-selected", "true");
+    await browsers.press("End");
+    await expect(button(page, "Add this Host")).toBeVisible();
+    await button(page, "Add this Host").click();
+    await expect(
+      page.getByText("On the same machine as the WebUI"),
+    ).toBeVisible();
+    await page.getByRole("tab", { name: /Available Hosts/ }).press("Home");
+    await expect(browsers).toBeFocused();
+    await browsers.press("ArrowRight");
     await button(page, "Stop").click();
-    await expect(button(page, "Invite a new browser")).toBeDisabled();
     await button(page, "Start").click();
-    await expect(button(page, "Invite a new browser")).toBeEnabled();
-    state.verification = "funnel_blocked";
-    await button(page, "Check again").click();
-    await expect(page.getByRole("alert")).toContainText("Funnel");
-    await expect(button(page, "Invite a new browser")).toBeDisabled();
-    await button(page, "Restart").click();
-    await button(page, "Check again").click();
-    await expect(page.getByText("Connected to this WebUI.")).toBeVisible();
-    await button(page, "Revoke registration").click();
-    await button(
-      page.getByRole("dialog", { name: /Revoke the registration/ }),
-      "Revoke registration",
-    ).click();
-    await expect(page.getByText("iPhone Safari")).toHaveCount(0);
+    await expect(button(page, "Restart")).toBeEnabled();
+    await button(page, "Check connection").click();
     await button(page, "More actions").click();
     await page.getByRole("menuitem", { name: "Uninstall…" }).click();
     const dialog = page.getByRole("dialog", { name: "Uninstall the WebUI?" });
@@ -786,162 +581,382 @@ test(
     await expect(dialog.getByRole("checkbox")).not.toBeChecked();
     await button(dialog, "Uninstall").click();
     await expect(page.getByText(removeCommand)).toBeVisible();
-    await expect(button(page, "Copy command")).toBeVisible();
+    expect(state.deleteData).toBe(false);
   },
 );
 
 test(
-  "このPCの状態取得に失敗しても登録済みのURLを確認・コピーでき、サーバー操作で初めてSSH接続する",
+  "同名のブラウザを日時で区別し、選択した登録だけを解除する",
   desktop,
-  async ({ page, app, context }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    const state = await openSetup(page, app, false, "saved");
-    await expect(page.getByText(remoteUrl, { exact: true })).toBeVisible();
-    await expect(page.getByText(/Last checked/)).toBeVisible();
-    await expect(
-      page.getByRole("navigation", { name: "Mobile and WebUI" }),
-    ).toHaveCount(0);
-    expect(state.connections).toEqual([]);
-    await button(page, "Copy URL").click();
-    await expect(button(page, "Copied")).toBeVisible();
-    await button(page, "More actions").click();
-    await page
-      .getByRole("menuitem", { name: "Change SSH destination…" })
-      .click();
-    const input = page.getByRole("textbox", {
-      name: "SSH destination",
-      exact: true,
+  async ({ page, registeredApp: app }) => {
+    await openSetup(page, app, true, true);
+    const phones = page.getByText("iPhone Safari", { exact: true });
+    await expect(phones).toHaveCount(2);
+    await button(page, "Revoke registration").nth(1).click();
+    const dialog = page.getByRole("dialog", {
+      name: /Revoke the registration for “iPhone Safari”/,
     });
-    await input.fill("");
-    await input.press("Control+v");
-    await expect(input).toHaveValue(remoteUrl);
-    await page.keyboard.press("Escape");
-    await button(page, "Check again").click();
-    await expect(page.getByText("Connected to this WebUI.")).toBeVisible();
-    expect(state.connections).toEqual([]);
-    await button(page, "Check registered browsers").click();
-    await expect(page.getByText("iPhone Safari")).toBeVisible();
-    expect(state.connections).toEqual([destination]);
-    expect(state.actions).toContain("status");
+    await button(dialog, "Cancel").click();
+    await expect(button(page, "Revoke registration").nth(1)).toBeFocused();
+    await button(page, "Revoke registration").nth(1).click();
+    await expect(dialog).toContainText("Registered at May");
+    await expect(dialog).toContainText("Last used Jun");
+    await button(dialog, "Revoke registration").click();
+    await expect(phones).toHaveCount(1);
+    await expect(page.getByText(/Registered at Mar/)).toBeVisible();
   },
 );
 
 test(
-  "SSHでLinux ARM64を検出するとDocker Composeの手順を案内する",
+  "管理Hostの切断時も構成図と接続確認の操作を残す",
   desktop,
-  async ({ page, app, context }) => {
-    await openSetup(page, app, false, "arm64");
-    await button(page, remoteName).click();
-    await button(page, destination).click();
-    const dialog = page.getByRole("dialog", { name: remoteName });
-    await expect(dialog).toContainText(
-      "WebUI setup over SSH requires Linux x64.",
-    );
-    await expect(button(dialog, "Install and invite")).toHaveCount(0);
-    await context.route("**/guides/self-hosted-webui.md*", (route) =>
-      route.fulfill({ body: "" }),
-    );
-    const opened = context.waitForEvent("page");
-    await button(dialog, "Docker Compose").click();
-    const guide = await opened;
-    await expect(guide).toHaveURL(
-      /guides\/self-hosted-webui\.md#docker-compose$/,
-    );
-    await guide.close();
-  },
-);
-
-test(
-  "SSH導入でlingerの警告を確認し、一時転送とFunnelを拒否して常時転送で招待後に一覧だけから削除する",
-  desktop,
-  async ({ page, registeredApp: app, context }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    const state = await openSetup(page, app, true, "new");
-    await button(page, "More actions").click();
-    await page
-      .getByRole("menuitem", { name: "Add a WebUI in another location…" })
-      .click();
-    await button(page, remoteName).click();
-    await page.getByRole("button", { name: /dev@builder/ }).click();
-    const setup = page.getByRole("dialog", { name: "Set up WebUI" });
-    const linger = setup
-      .getByRole("alert")
-      .filter({ hasText: "The WebUI will stop when you sign out." });
-    await expect(linger).toContainText(
-      "Run this command on the server to keep it running after you sign out. You can also set this up later.",
-    );
-    await expect(linger).toContainText(lingerCommand);
-    await button(linger, "Copy command").click();
-    await expect(button(linger, "Copied")).toBeVisible();
-    await setup.getByRole("tab", { name: "My HTTPS URL" }).click();
-    const url = setup.getByRole("textbox", { name: "HTTPS URL" });
-    await url.press("Control+v");
-    await expect(url).toHaveValue(lingerCommand);
-    await setup.getByRole("radio", { name: "Another machine" }).check();
-    const remoteTarget = `http://192.0.2.42:${localPort}`;
-    await expect(setup.getByText(remoteTarget)).toBeVisible();
-    await button(setup, "Copy URL").click();
-    await expect(button(setup.getByRole("tabpanel"), "Copied")).toBeVisible();
-    await url.fill("");
-    await url.press("Control+v");
-    await expect(url).toHaveValue(remoteTarget);
-    await url.fill("https://builder.example");
-    await button(setup, "Install and invite").click();
-    const trust = setup.getByRole("checkbox", {
-      name: /I use a dedicated hostname/,
-    });
-    const required = setup.getByText(
-      "Check the confirmation above to continue.",
-    );
-    await expect(trust).toBeFocused();
-    await expect(required).toBeInViewport();
-    await trust.check();
-    await expect(required).toBeHidden();
-    await setup.getByRole("tab", { name: "Tailscale Serve" }).click();
-    const serve = setup.getByRole("tabpanel");
-    await expect(serve).toContainText(
-      "This forwarding will stop when you close the terminal.",
-    );
-    await expect(serve).toContainText(serveCommand);
-    const install = button(setup, "Install and invite");
-    await expect(install).toBeDisabled();
-    state.foreground = false;
-    state.funnel = true;
-    await button(serve, "Check again").click();
-    await expect(serve.getByRole("alert")).toContainText("Funnel");
-    await expect(install).toBeDisabled();
-    state.funnel = false;
-    await button(serve, "Check again").click();
-    await expect(install).toBeEnabled();
-    const add = setup.getByRole("checkbox", { name: /Add this server’s Host/ });
-    await expect(add).toBeVisible();
-    await expect(add).not.toBeChecked();
-    await install.click();
-    const invite = page.getByRole("dialog", { name: "Register a browser" });
+  async ({ page, registeredApp: app }) => {
+    const state = await openSetup(page, app, true);
+    state.registered = false;
+    const diagram = page.getByRole("tablist", { name: "WebUI connections" });
+    await expect(diagram.getByRole("tab")).toHaveCount(3);
     await expect(
-      button(invite, "Enlarge browser invitation QR code"),
+      diagram.getByRole("tab", { name: /Browsers.*registered/ }),
     ).toBeVisible();
+    const invite = button(page, "Invite a new browser");
+    await invite.click();
+    await expect(button(page, "Copy invitation code")).toBeVisible();
     await page.keyboard.press("Escape");
-    const nav = page.getByRole("navigation", { name: "Mobile and WebUI" });
-    await expect(button(nav, destination)).toHaveAttribute(
-      "aria-current",
-      "page",
-    );
-    await button(nav, "This PC").click();
-    await expect(page.getByText(publicUrl, { exact: true })).toBeVisible();
-    await button(nav, destination).click();
-    await expect(page.getByText(remoteUrl, { exact: true })).toBeVisible();
-    await button(page, "More actions").click();
-    await page.getByRole("menuitem", { name: "Remove from list…" }).click();
-    const remove = page.getByRole("dialog", { name: "Remove from list" });
-    await expect(remove).toContainText("It won’t stop or uninstall the WebUI.");
-    await button(remove, "Remove from list").click();
-    await expect(nav).toHaveCount(0);
-    await expect(page.getByText(publicUrl, { exact: true })).toBeVisible();
-    expect(state.removed).toEqual(["builder"]);
-    expect(state.connections).toEqual([destination]);
-    expect(state.actions).not.toContain("stop");
-    expect(state.actions).not.toContain("uninstall");
-    expect(state.actions).not.toContain("add_local_host");
+    await expect(invite).toBeFocused();
+    await app.host.stop();
+    await expect(
+      diagram.getByRole("tab", { name: /WebUI.*Offline/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Check the connection in Host settings."),
+    ).toBeVisible();
+    await button(page, "Open Host settings").click();
+    await expect(
+      page.getByRole("tab", { name: "Host", exact: true }),
+    ).toHaveAttribute("aria-selected", "true");
   },
 );
+
+test(
+  "旧HostはWebUIの導入候補にせず更新へ案内する",
+  desktop,
+  async ({ page, registeredApp: app }) => {
+    await releaseSource(page, app, "1.0.0", {
+      legacy: true,
+      request: () => {
+        throw new Error("Unexpected WebUI request");
+      },
+    });
+    await app.open(page);
+    await button(page, "Settings").click();
+    await page.getByRole("tab", { name: "Mobile and WebUI" }).click();
+    await expect(
+      page.getByText("Update the Host to manage the WebUI here."),
+    ).toBeVisible();
+    await expect(button(page, app.hostName)).toHaveCount(0);
+    await button(page, "Open Updates").click();
+    await expect(page.getByRole("tab", { name: /^Updates/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  },
+);
+
+test(
+  "Host更新成功と同居WebUIの失敗・復元を分けて表示する",
+  desktop,
+  async ({ page, registeredApp: app }) => {
+    await releaseSource(page, app, "1.0.0", {
+      installed: true,
+      status: () => ({ installed: true, running: true, version: "0.1.198" }),
+      request: () => {
+        throw new Error("Unexpected WebUI request");
+      },
+      hostUpdate: (operationId) => ({
+        operationId,
+        kind: "update",
+        phase: "succeeded",
+        completed: ["host"],
+        webUiError: "verification",
+        webUiRestored: true,
+      }),
+    });
+    await app.open(page);
+    await button(page, "Settings").click();
+    await page.getByRole("tab", { name: /^Updates/ }).click();
+    await button(page, "Update").click();
+    const result = page.getByRole("alert").filter({ hasText: "Host updated." });
+    await expect(result).toContainText("Could not update the WebUI.");
+    await expect(result).toContainText(
+      "The previous WebUI version was restored.",
+    );
+  },
+);
+
+test.describe("WebUI", () => {
+  test.use({ selfHostedWeb: true });
+
+  test(
+    "自己更新前にFilesの保存が失敗したら編集を保持し、保存後だけ再読み込みする",
+    desktop,
+    async ({ app, page }) => {
+      let fail = true;
+      let applied: string | undefined;
+      await page.routeWebSocket("**/ws", (socket) => {
+        const server = socket.connectToServer();
+        socket.onMessage((data) => {
+          const { id, command, args } = JSON.parse(String(data));
+          if (
+            fail &&
+            command === "native_request" &&
+            JSON.parse(args.json).method === "files.write"
+          )
+            socket.send(JSON.stringify({ id, error: "Save failed" }));
+          else server.send(data);
+        });
+      });
+      await page.route("**/api/updates/*", async (route) => {
+        if (route.request().url().endsWith("/apply")) {
+          applied = await readFile(join(app.folder, "note.txt"), "utf8");
+        }
+        await route.fulfill({
+          json: {
+            version: applied ? "1.0.0" : "0.1.198",
+            installMode: "service",
+            channel: "stable",
+            canSelfUpdate: true,
+            latest: "1.0.0",
+            updateAvailable: !applied,
+            phase: applied ? "succeeded" : "idle",
+            channels: { stable: { version: "1.0.0" } },
+          },
+        });
+      });
+      await app.files({ "note.txt": "Original" });
+      await registerWebHost(page, app);
+      await openPath(page, app.folder, app.hostKey);
+      await launch(page, "Files");
+      await page.getByRole("treeitem", { name: "note.txt" }).click();
+      const content = page.locator(
+        '[data-iori-view="file-editor"] .cm-content',
+      );
+      await expect(content).toHaveText("Original");
+      await content.click();
+      await page.keyboard.press("End");
+      await page.keyboard.type(" changed");
+      await expect(
+        page.locator('[data-iori-part="file-save-error"]'),
+      ).toBeVisible();
+      await button(page, "Settings").click();
+      await page.getByRole("tab", { name: /^Updates/ }).click();
+      await page
+        .locator('[data-iori-view="client-update"]')
+        .getByRole("button", { name: "Update", exact: true })
+        .click();
+      const dialog = page.getByRole("dialog", { name: "Save changes?" });
+      await expect(button(dialog, "Cancel")).toBeFocused();
+      await expect(button(dialog, "Don't save")).toBeVisible();
+      await button(dialog, "Save").click();
+      await expect(dialog.getByRole("alert")).toContainText("Could not save.");
+      expect(applied).toBeUndefined();
+      fail = false;
+      await button(dialog, "Save").click();
+      await expect(page.getByRole("tab", { name: /^Updates/ })).toBeHidden();
+      await expect(button(page, "Settings")).toBeVisible();
+      expect(applied).toBe("Original changed");
+    },
+  );
+
+  test(
+    "バナーから開いた再読み込み確認をキャンセルするとバナーのボタンへフォーカスが戻る",
+    desktop,
+    async ({ app, page }) => {
+      let versionMismatch = false;
+      let activeSocket: { close: () => void } | undefined;
+      await page.routeWebSocket("**/ws", (socket) => {
+        activeSocket = socket;
+        const server = socket.connectToServer();
+        socket.onMessage((data) => {
+          const { id, command, args } = JSON.parse(String(data));
+          if (
+            command === "native_request" &&
+            JSON.parse(args.json).method === "files.write"
+          )
+            socket.send(JSON.stringify({ id, error: "Save failed" }));
+          else server.send(data);
+        });
+        server.onMessage((data) => {
+          const msg = JSON.parse(String(data));
+          if (versionMismatch && msg.type === "hello") {
+            socket.send(
+              JSON.stringify({
+                ...msg,
+                version: "9.9.9",
+                protocolVersion: 999,
+              }),
+            );
+            return;
+          }
+          socket.send(data);
+        });
+      });
+      await app.files({ "note.txt": "Original" });
+      await registerWebHost(page, app);
+      await openPath(page, app.folder, app.hostKey);
+      await launch(page, "Files");
+      await page.getByRole("treeitem", { name: "note.txt" }).click();
+      const content = page.locator(
+        '[data-iori-view="file-editor"] .cm-content',
+      );
+      await expect(content).toHaveText("Original");
+      await content.click();
+      await page.keyboard.press("End");
+      await page.keyboard.type(" draft");
+      await expect(
+        page.locator('[data-iori-part="file-save-error"]'),
+      ).toBeVisible();
+      versionMismatch = true;
+      activeSocket?.close();
+      const reloadBanner = page
+        .getByRole("alert")
+        .getByRole("button", { name: "Reload page", exact: true });
+      await expect(reloadBanner).toBeVisible();
+      await reloadBanner.click();
+      const confirmDialog = page.getByRole("dialog", { name: "Reload page?" });
+      await expect(button(confirmDialog, "Cancel")).toBeFocused();
+      await button(confirmDialog, "Cancel").click();
+      await expect(reloadBanner).toBeFocused();
+      await reloadBanner.click();
+      await expect(confirmDialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(reloadBanner).toBeFocused();
+    },
+  );
+
+  const both = { tag: ["@desktop", "@phone", "@web-only"] };
+  async function openWebUpdates(
+    page: Page,
+    app: App,
+    installMode: "service" | "docker",
+  ) {
+    const calls: string[] = [];
+    await page.route("**/api/updates/*", (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      calls.push(path);
+      if (path.endsWith("/apply"))
+        return route.fulfill({ status: 403, json: { error: "forbidden" } });
+      return route.fulfill({
+        json: {
+          version: "0.1.198",
+          installMode,
+          channel: "stable",
+          canSelfUpdate: installMode === "service",
+          latest: "0.1.206",
+          updateAvailable: true,
+          dockerVersion: "0.1.206",
+          phase: "idle",
+          channels: { stable: { version: "0.1.206" } },
+        },
+      });
+    });
+    await registerWebBrowser(page, app.url, "Desk");
+    await button(page, "Settings").click();
+    await page.getByRole("tab", { name: "Browsers", exact: true }).click();
+    await expect(
+      page
+        .getByRole("listitem")
+        .filter({ hasText: "Desk" })
+        .getByText("This browser", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("tab", { name: /^Updates/ }).click();
+    await expect(page.getByText("This WebUI")).toBeVisible();
+    return calls;
+  }
+
+  test(
+    "このブラウザを識別し、Docker と単体バイナリの更新方法を切り替える",
+    both,
+    async ({ page, app }) => {
+      const calls = await openWebUpdates(page, app, "docker");
+      await page.getByRole("tab", { name: "Browsers", exact: true }).click();
+      const revoke = button(page, "Revoke registration");
+      await revoke.click();
+      await button(
+        page.getByRole("dialog", {
+          name: "Revoke this browser’s registration?",
+        }),
+        "Cancel",
+      ).click();
+      await expect(revoke).toBeFocused();
+      await page.getByRole("tab", { name: /^Updates/ }).click();
+      await button(page, "Update instructions").click();
+      await expect(page.getByText(/docker compose pull/)).toBeVisible();
+      await page.getByRole("tab", { name: "Standalone binary" }).click();
+      await expect(button(page, "Copy")).toBeEnabled();
+      expect(calls).not.toContain("/api/updates/apply");
+      await page.keyboard.press("Escape");
+      await expect(button(page, "Update instructions")).toBeFocused();
+    },
+  );
+
+  test(
+    "サービスの更新を拒否された時は、失敗した行から再試行できる",
+    both,
+    async ({ page, app }) => {
+      await openWebUpdates(page, app, "service");
+      await button(page, "Update").click();
+      await expect(
+        page
+          .getByRole("alert")
+          .filter({ hasText: "Access to iori-web was denied" }),
+      ).toBeVisible();
+      await expect(button(page, "Retry")).toBeEnabled();
+    },
+  );
+
+  test(
+    "サービス再起動中の一時的な通信失敗後も更新を再送せず、新版に再接続する",
+    both,
+    async ({ page, app }) => {
+      await openWebUpdates(page, app, "service");
+      let requests = 0;
+      let reconnecting = true;
+      const data = {
+        version: "0.1.198",
+        installMode: "service",
+        channel: "stable",
+        canSelfUpdate: true,
+        latest: "0.1.206",
+        updateAvailable: true,
+        phase: "restarting",
+        channels: { stable: { version: "0.1.206" } },
+      };
+      await page.route("**/api/updates/apply", (route) => {
+        requests++;
+        return route.fulfill({ json: data });
+      });
+      await page.route("**/api/updates/status", (route) => {
+        if (reconnecting) {
+          reconnecting = false;
+          return route.fulfill({ status: 503 });
+        }
+        return route.fulfill({
+          json: {
+            ...data,
+            phase: "succeeded",
+            version: data.latest,
+            updateAvailable: false,
+          },
+        });
+      });
+      await button(page, "Update").click();
+      await expect(
+        page.getByText("Reconnecting…", { exact: true }),
+      ).toBeVisible();
+      await expect(page.getByRole("tab", { name: /^Updates/ })).toBeHidden();
+      await expect(button(page, "Settings")).toBeVisible();
+      expect(requests).toBe(1);
+    },
+  );
+});

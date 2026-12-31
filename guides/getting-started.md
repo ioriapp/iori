@@ -106,7 +106,8 @@ The gear in the lower left always opens **This device → General** in the deskt
 
 - **This device** (**This browser** in the WebUI) contains display and notification settings.
 - Under **Host** or **Workspace**, select an item on the left to see its details on the right. Selecting another Host in settings leaves your current work in place. On long pages, use **Table of Contents** to jump to a section.
-- **Mobile and WebUI** lets you set up the WebUI. In the WebUI, the last tab is **Browsers**, where you can invite browsers or revoke registrations.
+- **Mobile and WebUI** lets you set up the WebUI. In a browser, use **Browsers** to invite browsers or revoke registrations.
+- **Updates** lets you update the desktop app, Hosts and WebUI.
 
 On a phone, open settings at the bottom of the work list to see **This browser**. Select an item in a tab to open its details. The **Browsers** tab opens its controls directly.
 
@@ -131,8 +132,8 @@ Limit WebUI access to a trusted LAN or VPN. Never expose it directly to the inte
 For Linux ARM64 or Docker, replace step 1 with the manual steps to [set up HTTPS](self-hosted-webui.md#1-set-up-https-with-tailscale-serve), [start the WebUI with Docker Compose](self-hosted-webui.md#docker-compose) and [issue a browser invitation](self-hosted-webui.md#register-your-first-browser).
 
 1. In the Windows, Linux or macOS desktop app, open **Settings → Mobile and WebUI** to [set up the WebUI](self-hosted-webui.md#set-up-the-webui-in-the-desktop-app).
-   - **To use this computer**, choose **This PC** (**This Mac** on macOS).
-   - **To keep working with your laptop closed**, first [install the Host on an always-on Linux x64 server](#install-over-ssh-from-the-desktop-app). Choose **Remote Linux server (SSH)** and specify that same server. Your phone can control the Host on the server even while your laptop sleeps. A Host on the sleeping laptop will be inaccessible.
+   - **To use this computer**, select its Host.
+   - **To keep working with your laptop closed**, first [install the Host on an always-on Linux x64 server](#install-over-ssh-from-the-desktop-app). Select that Host. Your phone can control the Host on the server even while your laptop sleeps. A Host on the sleeping laptop will be inaccessible.
 
    Check the box to add the Host on the machine running the WebUI and select **Install and invite**. **Every registered browser can control this Host.**
 
@@ -214,9 +215,10 @@ Once connected, sign in to the CLI on the remote machine and [open the project](
 
 ## Update the app and Host
 
-- **To update the app**, open **Settings → This device → General**. To include pre-releases, first enable **Receive development versions**. Select **Also update connected iori Hosts** to bring connected Hosts up to the new version after the app updates.
-- **To update Hosts only**, open **Settings → Host**, select **Update all** above the list, review the connected Hosts and choose **Update** to match the app’s current version. For a single Host, select it and choose **Update iori Host** under **Version**. When an update is available, the gear on that Host’s row opens **Version** directly.
+Open **Settings → Updates** and select **Check for updates**. To include pre-releases, open **…** on the relevant row and turn on **Receive development versions**. You can set this separately for the desktop app and each Host.
+
+To update a single item, use the update button on its row. **Update all** updates connected Hosts and the WebUI services they manage, then prepares the desktop app update. Select **Restart now** to finish.
 
 After updating iori on macOS, you may need to [grant keychain access again](https://support.apple.com/guide/keychain-access/kyca1331/mac). Check that the request is from the updated iori app and enter your login keychain password to allow access.
 
-Work continues during Host updates when the Terminal daemon that runs your CLI is compatible. If a Host needs to stop work, review the affected tasks and choose **Stop and update**. If several Hosts are waiting for confirmation, you can choose **Stop all and update**. Other Hosts continue updating while you decide. If you update using the installation commands above, the installer displays a warning and proceeds without waiting for confirmation.
+Updates start immediately if work can continue. If work needs to stop, review the affected tasks before any update begins. Choose **Stop and update all** or **Update the rest without stopping**. For a single Host, choose **Stop and update**. If you update using the installation commands above, the installer displays a warning and proceeds without waiting for confirmation.

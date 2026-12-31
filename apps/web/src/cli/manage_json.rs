@@ -1,5 +1,8 @@
 use super::{Command, Control, Site, default_dir, exchange, read_config, running};
-use crate::{auth, http, storage};
+use crate::{
+    auth, http, storage,
+    updates::{self, Action, Channel},
+};
 use iori_client_core::{
     DATABASE_FILE, MAX_FRAME_BYTES, encode_frame, encode_hex, new_upload_session_id,
 };
@@ -32,6 +35,10 @@ enum Operation {
     BrowserRevoke { id: String },
     PairLocalHost { expected_public_key: String },
     Shutdown,
+    UpdatesStatus,
+    UpdatesCheck,
+    UpdatesChannel { channel: Channel },
+    UpdatesApply { version: String },
 }
 
 // Only these fields can cross the SSH boundary. In particular, host.info can
@@ -95,10 +102,25 @@ fn read_operation(input: impl Read) -> Result<Operation> {
 
 async fn execute(dir: &Path, op: Operation) -> Result<Value> {
     let active = running(dir).map_err(|_| CONTROL)?;
-    if !active && !matches!(op, Operation::Status) {
-        return Err("not_running");
-    }
     match op {
+        Operation::UpdatesStatus => updates::execute(dir, updates::docker(), Action::Status).await,
+        Operation::UpdatesCheck => {
+            updates::execute(
+                dir,
+                updates::docker(),
+                Action::Check {
+                    include_prerelease: false,
+                },
+            )
+            .await
+        }
+        Operation::UpdatesChannel { channel } => {
+            updates::execute(dir, updates::docker(), Action::Channel(channel)).await
+        }
+        Operation::UpdatesApply { version } => {
+            updates::execute(dir, updates::docker(), Action::Apply(version)).await
+        }
+        _ if !active && !matches!(op, Operation::Status) => Err("not_running"),
         Operation::Status => {
             let mut data = status(dir, active).await?;
             if let Some(control) = host_control()

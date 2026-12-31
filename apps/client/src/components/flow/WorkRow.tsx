@@ -22,7 +22,7 @@ export function WorkRow({
       {...props}
       variant="ghost"
       className={cn(
-        "h-auto min-h-10 w-full justify-between gap-3 rounded-none border-b border-border-subtle px-3 py-2.5 text-left text-sm font-normal whitespace-normal first:rounded-t-md last:rounded-b-md last:border-b-0",
+        "h-auto min-h-10 w-full justify-between gap-3 rounded-none px-3 py-2.5 text-left text-sm font-normal whitespace-normal first:rounded-t-md last:rounded-b-md",
         props.className,
       )}
     >

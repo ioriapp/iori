@@ -25,7 +25,12 @@ import {
   nonNegativeInteger,
   readableItems,
 } from "./primitives.ts";
-import { releaseVersion } from "./maintenance.ts";
+import {
+  updateChannel,
+  type UpdateChannel,
+  releaseVersion,
+} from "./maintenance.ts";
+import { webUiSummary } from "./webui.ts";
 export type WorktreeCreation = {
   state: "pending" | "created" | "failed";
   path?: string;
@@ -245,6 +250,9 @@ export interface Device {
 }
 
 export interface HostInfo {
+  /** Omitted by older Hosts, which use the stable channel. */
+  updateChannel?: UpdateChannel;
+  coLocatedWebUi?: v.InferOutput<typeof webUiSummary>;
   pushNotifications?: true;
   connectionScope?: "loopback" | "network";
   relay?: RelaySettings;
@@ -406,9 +414,25 @@ export function parseHostNameSettings(value: unknown) {
   };
 }
 
+export function hostUpdateChannel(
+  host: Pick<HostInfo, "updateChannel">,
+): UpdateChannel {
+  return host.updateChannel ?? "stable";
+}
+
 export function parseHostInfo(value: unknown): HostInfo {
   const input = record(value);
   return {
+    ...(input.updateChannel === undefined
+      ? {}
+      : {
+          updateChannel: schema(updateChannel).parse(input.updateChannel),
+        }),
+    ...(input.coLocatedWebUi === undefined
+      ? {}
+      : {
+          coLocatedWebUi: schema(webUiSummary).parse(input.coLocatedWebUi),
+        }),
     ...(input.pushNotifications === true ? { pushNotifications: true } : {}),
     ...(input.connectionScope === "loopback" ||
     input.connectionScope === "network"

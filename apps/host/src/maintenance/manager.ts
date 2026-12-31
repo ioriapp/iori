@@ -1,3 +1,5 @@
+import { WebUiFailure } from "../webui/service.ts";
+import type { WebUiManager } from "../webui/manager.ts";
 import { writeFileAtomic } from "../fs/atomic-write.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -50,6 +52,44 @@ interface WorkActivity {
     id: string,
   ): Pick<ChildSummary, "state" | "title" | "createdAt"> | undefined;
 }
+interface Confirmation {
+  version?: string;
+  includeCoLocatedWebUi?: boolean;
+  canContinue: boolean;
+  targets: string[];
+  hasOpenTerminals?: boolean;
+  generations?: Record<string, string>;
+  deleteData?: boolean;
+}
+function confirmed(plan: MaintenancePlan, input: Confirmation) {
+  const ids = new Set(input.targets);
+  return (
+    !(
+      !plan.canContinue &&
+      plan.hasOpenTerminals &&
+      input.hasOpenTerminals !== undefined &&
+      (!input.hasOpenTerminals || input.canContinue)
+    ) &&
+    plan.targets.every(
+      (target) =>
+        ids.has(target.id) &&
+        (input.generations === undefined ||
+          target.generation === input.generations[target.id]),
+    )
+  );
+}
+function readStatus(text: string): MaintenanceStatus {
+  const status = JSON.parse(text) as MaintenanceStatus;
+  // Older updaters only set the phase after the new Host starts.
+  if (
+    status.kind === "update" &&
+    status.phase === "succeeded" &&
+    status.webUiError !== undefined &&
+    !status.completed?.includes("host")
+  )
+    status.completed = [...(status.completed ?? []), "host"];
+  return status;
+}
 const workOrder: Record<ChildWorkState, number> = {
   running: 0,
   approval: 1,
@@ -62,7 +102,8 @@ export class MaintenanceManager {
   #active?: MaintenanceStatus;
   #admission: Promise<void> = Promise.resolve();
   #operations = new Map<string, Promise<MaintenanceStatus>>();
-  #releases = new Map<string, HostRelease>();
+  readonly #web?: Pick<WebUiManager, "summary" | "update">;
+  readonly #source?: ReleaseSource;
   #ready = Promise.withResolvers<void>();
   waitReady() {
     return this.#ready.promise;
@@ -101,7 +142,12 @@ export class MaintenanceManager {
       removeForgeTokens(): Promise<{ removed: number; remaining: string[] }>;
       cancel(): void;
     },
+    web?: Pick<WebUiManager, "summary" | "update">,
+    source?: ReleaseSource,
   ) {
+    this.#web = web;
+    this.#source =
+      source ?? (service ? new ReleaseSource(service.bundle) : undefined);
     this.activity = activity;
     this.uninstall = uninstall;
     this.storage = storage;
@@ -118,7 +164,7 @@ export class MaintenanceManager {
       if (!file?.endsWith(".json") || file === "restart.json") return;
       void readFile(join(this.directory, file), "utf8")
         .then(async (text) => {
-          const status = JSON.parse(text) as MaintenanceStatus;
+          const status = readStatus(text);
           if (
             status.operationId === this.#active?.operationId &&
             (status.phase === "failed" || status.phase === "succeeded")
@@ -194,7 +240,7 @@ export class MaintenanceManager {
     operationId: string,
   ): Promise<{ status?: MaintenanceStatus }> {
     const status = await readFile(this.#file(client, operationId), "utf8")
-      .then((text) => JSON.parse(text) as MaintenanceStatus)
+      .then(readStatus)
       .catch(() => undefined);
     return status ? { status } : {};
   }
@@ -206,22 +252,65 @@ export class MaintenanceManager {
   async plan(
     kind: MaintenanceKind,
     version?: string,
-  ): Promise<MaintenancePlan> {
-    let canContinue =
-      kind !== "uninstall" && (await terminalDaemonCanContinue(this.storage));
-    let error: string | undefined;
-    if (!this.service) error = "service";
-    if (kind === "update" && this.service && version) {
-      try {
-        const release = await new ReleaseSource(this.service.bundle).manifest(
+    includeCoLocatedWebUi = false,
+  ) {
+    return (await this.#prepare(kind, version, includeCoLocatedWebUi)).plan;
+  }
+  async #prepare(kind: MaintenanceKind, version?: string, include = false) {
+    let error = this.service ? undefined : "service";
+    let release: HostRelease | undefined;
+    let coLocatedWebUi: MaintenancePlan["coLocatedWebUi"];
+    let webUiError: string | undefined;
+    if (kind === "update" && version) {
+      if (include && this.#web) {
+        const summary = await this.#web.summary().catch(() => undefined);
+        if (!summary || (summary.installed && !summary.version))
+          webUiError = "webUi";
+        else if (
+          summary.installed &&
+          summary.version &&
+          compareVersions(version, summary.version) > 0
+        )
+          coLocatedWebUi = {
+            version: summary.version,
+            targetVersion: version,
+            running: summary.running,
+          };
+      }
+      if (compareVersions(version, this.version) <= 0) {
+        const plan: MaintenancePlan = {
           version,
-        );
-        this.#releases.set(version, release);
-        canContinue &&= release.terminalDaemonProtocol === DAEMON_PROTOCOL;
-      } catch (failure) {
-        error = failure instanceof ReleaseFailure ? failure.reason : "source";
+          canContinue: true,
+          hasOpenTerminals: false,
+          targets: [],
+          coLocatedWebUi,
+          ...(webUiError ? { error: webUiError } : {}),
+        };
+        return { plan };
+      }
+      if (this.#source) {
+        try {
+          release = await this.#source.manifest(version);
+        } catch (failure) {
+          error = failure instanceof ReleaseFailure ? failure.reason : "source";
+        }
       }
     }
+    const plan = await this.#work(kind, version, release);
+    if (error) plan.error = error;
+    if (coLocatedWebUi) plan.coLocatedWebUi = coLocatedWebUi;
+    return { plan, release, webUiError };
+  }
+
+  async #work(
+    kind: MaintenanceKind,
+    version?: string,
+    release?: HostRelease,
+  ): Promise<MaintenancePlan> {
+    const canContinue =
+      kind !== "uninstall" &&
+      (!release || release.terminalDaemonProtocol === DAEMON_PROTOCOL) &&
+      (await terminalDaemonCanContinue(this.storage));
     const open = this.terminals().filter(
       (terminal) => terminal.state === "running",
     );
@@ -273,7 +362,6 @@ export class MaintenanceManager {
           generation,
           ...(command ? { command } : {}),
         })),
-      ...(error ? { error } : {}),
     };
   }
 
@@ -281,14 +369,7 @@ export class MaintenanceManager {
     client: string,
     operationId: string,
     kind: MaintenanceKind,
-    input: {
-      version?: string;
-      canContinue: boolean;
-      targets: string[];
-      hasOpenTerminals?: boolean;
-      generations?: Record<string, string>;
-      deleteData?: boolean;
-    },
+    input: Confirmation,
   ): Promise<MaintenanceStatus> {
     const file = this.#file(client, operationId);
     const pending = this.#operations.get(file);
@@ -307,14 +388,7 @@ export class MaintenanceManager {
     client: string,
     operationId: string,
     kind: MaintenanceKind,
-    input: {
-      version?: string;
-      canContinue: boolean;
-      targets: string[];
-      hasOpenTerminals?: boolean;
-      generations?: Record<string, string>;
-      deleteData?: boolean;
-    },
+    input: Confirmation,
     file: string,
   ): Promise<MaintenanceStatus> {
     const previous = await this.lookup(client, operationId);
@@ -336,32 +410,27 @@ export class MaintenanceManager {
         : {}),
       ...(input.version ? { version: input.version } : {}),
     };
-    const plan = await this.plan(kind, input.version);
-    const release = input.version
-      ? this.#releases.get(input.version)
-      : undefined;
+    const { plan, release, webUiError } = await this.#prepare(
+      kind,
+      input.version,
+      input.includeCoLocatedWebUi,
+    );
+    if (webUiError) base.webUiError = webUiError;
     if (plan.error)
-      return this.#save(file, { ...base, phase: "failed", reason: plan.error });
-    if (
-      kind === "update" &&
-      input.version &&
-      compareVersions(input.version, this.version) <= 0
-    )
+      return this.#save(file, {
+        ...base,
+        phase: "failed",
+        reason: plan.error,
+        ...(plan.error === "webUi" ? { stage: "webUi" } : {}),
+      });
+    if (kind === "update" && !release && !plan.coLocatedWebUi)
       return this.#save(file, { ...base, phase: "succeeded" });
-    const confirmed = new Set(input.targets);
-    if (
-      (!plan.canContinue &&
-        plan.hasOpenTerminals &&
-        input.hasOpenTerminals !== undefined &&
-        (!input.hasOpenTerminals || input.canContinue)) ||
-      plan.targets.some(
-        (target) =>
-          !confirmed.has(target.id) ||
-          (input.generations !== undefined &&
-            target.generation !== input.generations[target.id]),
-      )
-    )
-      return { ...base, phase: "failed", plan };
+    if (!confirmed(plan, input)) return { ...base, phase: "failed", plan };
+    const open = new Set(
+      this.terminals()
+        .filter((t) => t.state === "running")
+        .map((t) => t.id),
+    );
     this.#active = await this.#save(file, base);
     if (kind === "uninstall") {
       let stage = "prepare-removal";
@@ -440,10 +509,12 @@ export class MaintenanceManager {
       // The caller sends its response before invoking the deferred service action.
       return base;
     }
-    void this.#download(file, base, release!).catch(async () => {
-      await this.#save(file, { ...base, phase: "failed", reason: "install" });
-      this.#active = undefined;
-    });
+    void this.#download(file, base, release, plan, input, open).catch(
+      async () => {
+        await this.#save(file, { ...base, phase: "failed", reason: "install" });
+        this.#active = undefined;
+      },
+    );
     return base;
   }
   #removalRollback: { stage: string; restore: () => Promise<void> }[] = [];
@@ -530,8 +601,54 @@ export class MaintenanceManager {
   async #download(
     file: string,
     status: MaintenanceStatus,
-    release: HostRelease,
+    release: HostRelease | undefined,
+    plan: MaintenancePlan,
+    input: Confirmation,
+    open: Set<string>,
   ) {
+    const updateWeb = async () => {
+      if (!plan.coLocatedWebUi) return;
+      status = { ...status, stage: "webUi" };
+      await this.#save(file, status);
+      try {
+        await this.#web!.update(plan.coLocatedWebUi.targetVersion);
+        status = { ...status, stage: undefined, completed: ["webUi"] };
+      } catch (error) {
+        const reason =
+          error instanceof ReleaseFailure
+            ? error.reason
+            : error instanceof WebUiFailure
+              ? error.code
+              : "webUi";
+        const restored =
+          error instanceof WebUiFailure ? error.restored : undefined;
+        if (release) {
+          status = {
+            ...status,
+            stage: undefined,
+            webUiError: reason,
+            webUiRestored: restored,
+          };
+          return;
+        }
+        await this.#save(file, {
+          ...status,
+          phase: "failed",
+          stage: "webUi",
+          reason,
+          restored,
+        });
+        this.#active = undefined;
+        return false;
+      }
+    };
+    if (!release) {
+      if ((await updateWeb()) !== false) {
+        await this.#save(file, { ...status, phase: "succeeded" });
+        this.#active = undefined;
+      }
+      return;
+    }
     const service = this.service!;
     const previousFile = join(this.directory, "previous-update.txt");
     const previous = await readFile(previousFile, "utf8").catch((error) => {
@@ -558,7 +675,7 @@ export class MaintenanceManager {
     let stage = "download";
     try {
       let lastPercent = -1;
-      const archive = await new ReleaseSource(service.bundle).download(
+      const archive = await this.#source!.download(
         release,
         work,
         (received, total) => {
@@ -590,6 +707,7 @@ export class MaintenanceManager {
         await link(process.execPath, nodePath).catch(() =>
           cp(process.execPath, nodePath),
         );
+      await updateWeb();
       const installing = await this.#save(file, {
         ...status,
         phase: "installing",
@@ -606,6 +724,26 @@ export class MaintenanceManager {
       await writeFile(join(work, "request.json"), JSON.stringify(request), {
         mode: 0o600,
       });
+      // Downloads and the WebUI update may take time. Reuse the signed release,
+      // but collect fresh activity immediately before handing off to the updater.
+      const latest = await this.#work("update", status.version, release);
+      if (
+        !confirmed(latest, input) ||
+        (!latest.canContinue &&
+          this.terminals().some(
+            (t) => t.state === "running" && !open.has(t.id),
+          ))
+      ) {
+        await writeFile(previousFile, work, { mode: 0o600 });
+        await this.#save(file, {
+          ...status,
+          phase: "failed",
+          plan: latest,
+          reason: "work_changed",
+        });
+        this.#active = undefined;
+        return;
+      }
       const update = await service.launchUpdate(request, work);
       void update.exited.then(() => this.#updateExited(file, installing));
     } catch (error) {

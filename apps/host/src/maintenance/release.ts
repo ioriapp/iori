@@ -1,3 +1,9 @@
+import {
+  compareVersions,
+  parseReleaseChannels,
+  releaseVersion,
+  type UpdateChannel,
+} from "@iori/protocol";
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { readFile, open, mkdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,17 +27,24 @@ export class ReleaseFailure extends Error {
     this.reason = reason;
   }
 }
+export class ChannelIndexMissing extends ReleaseFailure {}
+
 export class ReleaseSource {
   readonly root: string;
   constructor(root: string) {
     this.root = root;
   }
-  async get(version: string, name: string): Promise<Response> {
+  async get(version: string | undefined, name: string): Promise<Response> {
     const source = (
       await readFile(join(this.root, "release-source.txt"), "utf8")
     ).trim();
     const base = new URL(source + "/");
-    let url = new URL(`download/v${encodeURIComponent(version)}/${name}`, base);
+    let url = new URL(
+      version
+        ? `download/v${encodeURIComponent(version)}/${name}`
+        : `latest/download/${name}`,
+      base,
+    );
     const visited = new Set<string>();
     try {
       const redirectHosts: string[] = JSON.parse(
@@ -56,21 +69,28 @@ export class ReleaseSource {
         }
         if (!response.ok) {
           await response.body?.cancel();
+          if (name === "channels.json" && response.status === 404)
+            throw new ChannelIndexMissing("source");
           throw new ReleaseFailure("source");
         }
         return response;
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof ReleaseFailure) throw error;
       throw new ReleaseFailure("source");
     }
   }
-  async manifest(version: string): Promise<HostRelease> {
+  async #signed(
+    version: string | undefined,
+    name: string,
+    expectedHash?: string,
+  ) {
+    // Only the index itself can be absent. A missing signature must fail.
+    const response = await this.get(version, name);
     const [bytes, signature] = await Promise.all([
-      this.get(version, "release.json").then((response) =>
-        readBoundedResponseBytes(response, MANIFEST_BYTES),
-      ),
-      this.get(version, "release.json.sig").then((response) =>
-        readBoundedResponseBytes(response, SIGNATURE_BYTES),
+      readBoundedResponseBytes(response, MANIFEST_BYTES),
+      this.get(version, name + ".sig").then((signature) =>
+        readBoundedResponseBytes(signature, SIGNATURE_BYTES),
       ),
     ]).catch((error: unknown) => {
       if (error instanceof ByteLimitError)
@@ -94,13 +114,111 @@ export class ReleaseSource {
       });
       if (!verify(null, bytes, publicKey, signature))
         throw new Error("signature");
-      const manifest = JSON.parse(bytes.toString("utf8"));
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      if (expectedHash && sha256 !== expectedHash.toLowerCase())
+        throw new ReleaseFailure("verification");
+      return { data: JSON.parse(bytes.toString("utf8")), sha256 };
+    } catch {
+      throw new ReleaseFailure("verification");
+    }
+  }
+  async #latestTag() {
+    const source = new URL(
+      (await readFile(join(this.root, "release-source.txt"), "utf8")).trim(),
+    );
+    if (
+      source.origin !== "https://github.com" ||
+      !/^\/[\w.-]+\/[\w.-]+\/releases$/u.test(source.pathname)
+    )
+      throw new ReleaseFailure("source");
+    const response = await fetch(
+      "https://api.github.com/repos" + source.pathname + "?per_page=100",
+      { redirect: "error" },
+    );
+    if (!response.ok) throw new ReleaseFailure("source");
+    const releases = (await response.json()) as {
+      draft: boolean;
+      tag_name: string;
+    }[];
+    let latest: string | undefined;
+    for (const release of releases) {
+      if (
+        release.draft !== false ||
+        typeof release.tag_name !== "string" ||
+        !release.tag_name.startsWith("v")
+      )
+        continue;
+      try {
+        const tag = releaseVersion(release.tag_name.slice(1));
+        if (!latest || compareVersions(tag, latest) > 0) latest = tag;
+      } catch {
+        continue;
+      }
+    }
+    if (!latest) throw new ReleaseFailure("source");
+    return latest;
+  }
+  async channel(channel: UpdateChannel, allowLegacy = false) {
+    const tag =
+      channel === "prerelease"
+        ? await this.#latestTag().catch(() => {
+            throw new ReleaseFailure("source");
+          })
+        : undefined;
+    const index = await this.#signed(tag, "channels.json").catch((error) => {
+      if (error instanceof ChannelIndexMissing && allowLegacy) return undefined;
+      throw error;
+    });
+    if (!index) {
+      const { data, sha256 } = await this.#signed(tag, "release.json");
+      try {
+        const version = releaseVersion(data.version);
+        if (tag && version !== tag) throw new ReleaseFailure("verification");
+        return { generation: undefined, version, manifestSha256: sha256 };
+      } catch {
+        throw new ReleaseFailure("verification");
+      }
+    }
+    try {
+      const manifest = parseReleaseChannels(index.data);
+      const { generation, stable, prerelease } = manifest;
+      const selected =
+        channel === "prerelease" &&
+        prerelease &&
+        compareVersions(prerelease.version, stable.version) > 0
+          ? prerelease
+          : stable;
+      return { generation, manifest, ...selected };
+    } catch {
+      throw new ReleaseFailure("verification");
+    }
+  }
+  async manifest(
+    version: string,
+    product: "host" | "web" = "host",
+    expectedHash?: string,
+  ): Promise<HostRelease> {
+    const { data: manifest } = await this.#signed(
+      version,
+      "release.json",
+      expectedHash,
+    );
+    try {
+      if (
+        product === "web" &&
+        !(
+          (process.platform === "darwin" && process.arch === "arm64") ||
+          (["win32", "linux"].includes(process.platform) &&
+            process.arch === "x64")
+        )
+      )
+        throw new ReleaseFailure("verification");
       const name =
         process.platform === "win32"
-          ? "iori-host-windows-x64.zip"
+          ? `iori-${product}-windows-x64.zip`
           : process.platform === "darwin"
-            ? "iori-host-macos-arm64.tar.gz"
-            : "iori-host-linux-x64.tar.gz";
+            ? `iori-${product}-macos-arm64.tar.gz`
+            : `iori-${product}-linux-x64.tar.gz`;
       const asset = manifest.assets.find(
         (item: { name: string }) => item.name === name,
       );

@@ -1,3 +1,4 @@
+import { protectWebEdit } from "../web-session.ts";
 import { ItemButton } from "../components/ui/item-button.tsx";
 import { translator } from "../i18n.ts";
 import { connection } from "../connection.ts";
@@ -479,12 +480,16 @@ function FilesWorkspace({
   }>();
   useEffect(() => {
     if (!native.isProductWeb || !pendingChanges) return;
-    const confirmLeave = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    window.addEventListener("beforeunload", confirmLeave);
-    return () => window.removeEventListener("beforeunload", confirmLeave);
+    return protectWebEdit(async (discard) => {
+      const editor = editorRef.current;
+      if (!editor) return false;
+      if (await editor.waitForPendingSave()) {
+        if (discard) await editor.reload();
+        else if (editor.hasConflict() || !(await editor.save(false)))
+          return false;
+      }
+      return !editor.hasPendingChanges();
+    });
   }, [pendingChanges]);
   const [fallbackReadOnly, setFallbackReadOnly] = useState<{
     reason: "too_large" | "invalid_utf8" | "long_line";

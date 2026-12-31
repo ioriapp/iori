@@ -8,8 +8,8 @@ Use the [self-hosted WebUI](self-hosted-webui.md) on Android or iPhone. Whether 
 
 1. Install [Tailscale](https://tailscale.com/download) on your phone and the PC or server that will run the WebUI. Connect both devices to the same Tailscale network (tailnet).
 2. In the Windows, Linux or macOS desktop app, open **Settings → Mobile and WebUI** and [choose where to install the WebUI](self-hosted-webui.md#choose-where-to-install-the-webui).
-   - **To keep working with your laptop closed**, select **Remote Linux server (SSH)** and specify an always-on Linux x64 server. [Install the Host on that server](getting-started.md#install-over-ssh-from-the-desktop-app) so you can continue working from your phone.
-   - **If you leave your PC running**, select **This PC** (**This Mac** on macOS). The WebUI keeps running after you close the desktop app. You can’t connect while the PC is asleep or off.
+   - **To keep working with your laptop closed**, [install the Host on an always-on server](getting-started.md#install-over-ssh-from-the-desktop-app), then select that Host.
+   - **If you leave your PC running**, select the Host on that PC. The WebUI keeps running after you close the desktop app. You can’t connect while the PC is asleep or off.
 
    Choose **Tailscale Serve (recommended)** and [set up persistent forwarding](self-hosted-webui.md#1-set-up-https-with-tailscale-serve) on the machine running the WebUI. Check the box to add the Host on that machine if needed, then select **Install and invite**.
 

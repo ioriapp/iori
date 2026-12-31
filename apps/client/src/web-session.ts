@@ -55,22 +55,30 @@ export function webInvitationCode(
 }
 
 export function readWebInvitation() {
+  return (
+    new URLSearchParams(location.hash.slice(1)).get("invite")?.trim() ?? ""
+  );
+}
+
+export function removeWebInvitation() {
   const fragment = new URLSearchParams(location.hash.slice(1));
-  const code = fragment.get("invite");
-  if (code === null) return "";
+  if (!fragment.has("invite")) return;
   fragment.delete("invite");
   history.replaceState(
     history.state,
     "",
     location.pathname + location.search + (fragment.size ? "#" + fragment : ""),
   );
-  return code;
 }
 
-export function watchWebInvitations(onInvitation?: (code: string) => void) {
+export function watchWebInvitations(
+  registered: boolean,
+  onInvitation?: (code: string) => void,
+) {
   const read = () => {
     const invitation = readWebInvitation();
-    if (invitation) onInvitation?.(invitation);
+    if (registered) removeWebInvitation();
+    onInvitation?.(invitation);
   };
   read();
   window.addEventListener("hashchange", read);
@@ -108,15 +116,22 @@ export function blockWebSession(reason: "expired" | "outdated") {
 
 export class WebRequestError extends Error {
   readonly status: number;
-  constructor(status: number) {
+  readonly code?: string;
+  constructor(status: number, code?: string) {
     super(`HTTP ${status}`);
     this.status = status;
+    this.code = code;
   }
 }
 
-async function request(path: string, init: RequestInit = {}) {
-  const accept = path === "/api/invites/accept";
-  if (problem && !accept) throw new Error("Session unavailable");
+async function request(
+  path: string,
+  init: RequestInit = {},
+  purpose: "session" | "verify-registration" = "session",
+) {
+  const registering =
+    path === "/api/invites/accept" || purpose === "verify-registration";
+  if (problem && !registering) throw new Error("Session unavailable");
   const response = await fetch(path, {
     ...init,
     mode: "same-origin",
@@ -128,8 +143,14 @@ async function request(path: string, init: RequestInit = {}) {
     },
   });
   if (!response.ok) {
-    if (!accept && response.status === 401) blockWebSession("expired");
-    throw new WebRequestError(response.status);
+    if (!registering && response.status === 401) blockWebSession("expired");
+    const detail = path.startsWith("/api/updates/")
+      ? await response.json().catch(() => undefined)
+      : undefined;
+    throw new WebRequestError(
+      response.status,
+      typeof detail?.error === "string" ? detail.error : undefined,
+    );
   }
   return response;
 }
@@ -160,13 +181,24 @@ export async function getWebSession() {
   return session;
 }
 
-export async function acceptWebInvitation(code: string, deviceName: string) {
-  const session = await post<WebSession>("/api/invites/accept", {
+export function acceptWebInvitation(code: string, deviceName: string) {
+  return post<WebSession>("/api/invites/accept", {
     code,
     deviceName,
   });
-  browserId = session.browserId;
-  return session;
+}
+
+// Registration can replace an expired session. Keep the previous page's
+// identity until the cookie is verified and the page reloads.
+export async function verifyWebRegistration(accepted: WebSession) {
+  const response = await request("/api/session", {}, "verify-registration");
+  const session: WebSession = await response.json();
+  if (session.authenticated !== true || !session.browserId)
+    return { kind: "unauthenticated" } as const;
+  if (session.browserId !== accepted.browserId)
+    return { kind: "changed" } as const;
+  if (!problem) browserId = session.browserId;
+  return { kind: "ok", session } as const;
 }
 
 export type WebPushPreferences = {
@@ -231,4 +263,88 @@ export function prepareWebDownload(
     source,
     signal,
   );
+}
+
+type Channel = import("@iori/protocol").UpdateChannel;
+export type WebUpdates = {
+  version: string;
+  installMode: "service" | "docker" | "manual";
+  canSelfUpdate: boolean;
+  channel: Channel;
+  latest: string | null;
+  updateAvailable: boolean;
+  dockerVersion: string | null;
+  notesUrl: string | null;
+  phase:
+    | "idle"
+    | "checking"
+    | "downloading"
+    | "installing"
+    | "restarting"
+    | "succeeded"
+    | "failed";
+  error: string | null;
+  lastCheckedAt: number | null;
+  operationId: string | null;
+  channels: Partial<
+    Record<
+      Channel,
+      {
+        version: string;
+        notesUrl?: string | null;
+        dockerVersion?: string | null;
+      }
+    >
+  >;
+  webPublicKey: string | null;
+};
+export const webUpdates = {
+  status: () => requestJson<WebUpdates>("/api/updates/status"),
+  check: (includePrerelease: boolean) =>
+    post<WebUpdates>(
+      "/api/updates/check",
+      includePrerelease ? { includePrerelease: true } : {},
+    ),
+  channel: (channel: Channel) =>
+    post<WebUpdates>("/api/updates/channel", { channel }),
+  apply: (version: string) =>
+    post<WebUpdates>("/api/updates/apply", { version }),
+};
+
+type WebEdit = (discard: boolean) => Promise<boolean>;
+const edits = new Set<WebEdit>();
+function confirmLeave(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+export function protectWebEdit(edit: WebEdit) {
+  edits.add(edit);
+  window.addEventListener("beforeunload", confirmLeave);
+  return () => {
+    edits.delete(edit);
+    if (!edits.size) window.removeEventListener("beforeunload", confirmLeave);
+  };
+}
+export function hasWebEdits() {
+  return edits.size > 0;
+}
+export async function finishWebEdits(discard: boolean) {
+  const pending = [...edits];
+  const results = await Promise.all(
+    pending.map((edit) => edit(discard).catch(() => false)),
+  );
+  return (
+    results.every(Boolean) && [...edits].every((edit) => pending.includes(edit))
+  );
+}
+export function reloadWebPage(version?: string) {
+  if (version) {
+    try {
+      sessionStorage.setItem("iori.webUpdate", version);
+    } catch {
+      // Storage is optional.
+    }
+  }
+  window.removeEventListener("beforeunload", confirmLeave);
+  location.reload();
 }

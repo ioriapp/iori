@@ -1,3 +1,5 @@
+#[cfg(desktop)]
+pub mod channels;
 #[cfg(target_os = "linux")]
 mod linux;
 use serde::Serialize;

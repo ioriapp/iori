@@ -59,6 +59,7 @@ export interface HostServices {
   readonly teamManager: TeamManager;
   readonly automationManager: AutomationManager;
   maintenance: MaintenanceManager;
+  webUi: import("../webui/manager.ts").WebUiManager;
   fileUploads: FileUploads;
   fileZips: FileZips;
   forge: ForgeWatcher;

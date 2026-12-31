@@ -1,12 +1,10 @@
-import type { HostInfo, MaintenanceStatus } from "@iori/protocol";
-import { connection } from "../connection.ts";
-import {
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import type {
+  HostInfo,
+  MaintenanceStatus,
+  MaintenancePlan,
+} from "@iori/protocol";
+
+import { type ReactNode, useRef } from "react";
 import { Button } from "../components/ui/button.tsx";
 import {
   Dialog,
@@ -21,64 +19,28 @@ import {
 import { Spinner } from "../components/ui/spinner.tsx";
 import { FieldRow } from "../components/page-layout.tsx";
 import { Check, TriangleAlert } from "lucide-react";
-import {
-  resumeConnectedHostUpdate,
-  connectedHostUpdates,
-  confirmConnectedHostUpdate,
-  watchConnectedHostUpdates,
-  type ConnectedHostUpdate,
-} from "./connected-hosts.ts";
-import {
-  clientVersion,
-  inProgress,
-  needsStop,
-  sendingMaintenance,
-  canUpdateHost,
-  prepareHostMaintenance,
-  performHostMaintenance,
-  useHostOperations,
-} from "./host-controller.ts";
+type ConnectedHostUpdate = {
+  host: HostInfo;
+  state:
+    | "checking"
+    | "disconnected"
+    | "current"
+    | "unknown-version"
+    | "confirmation"
+    | "submitted"
+    | "failed";
+  plan?: MaintenancePlan;
+  error?: string;
+};
+import { clientVersion, inProgress, needsStop } from "./host-controller.ts";
 import {
   failures,
+  updateOutcome,
   updateSteps,
   HostMaintenanceStopWarning,
   HostMaintenanceProgress,
   HostMaintenanceWork,
 } from "./HostMaintenanceDetails.tsx";
-
-export function ConnectedHostUpdates({
-  t,
-  onOpenTerminal,
-}: {
-  t: (key: string) => string;
-  onOpenTerminal: (hostKey: string, terminalId: string) => void;
-}) {
-  const items = useSyncExternalStore(
-    connectedHostUpdates.subscribe,
-    connectedHostUpdates.getSnapshot,
-  );
-  const operations = useHostOperations();
-  const [dismissed, setDismissed] = useState(false);
-  const dismiss = () => setDismissed(true);
-  useEffect(() => {
-    void resumeConnectedHostUpdate().catch(() => {});
-  }, []);
-  useEffect(() => {
-    if (dismissed) return;
-    return watchConnectedHostUpdates();
-  }, [dismissed]);
-  return (
-    <HostUpdatesDialog
-      items={items}
-      operations={operations}
-      open={!dismissed && items.length > 0}
-      dismiss={dismiss}
-      onConfirm={(item) => void confirmConnectedHostUpdate(item.host.publicKey)}
-      onOpenTerminal={onOpenTerminal}
-      t={t}
-    />
-  );
-}
 
 type DialogProps = {
   trigger?: HTMLButtonElement;
@@ -86,81 +48,6 @@ type DialogProps = {
   onOpenTerminal: (hostKey: string, terminalId: string) => void;
   dismiss: () => void;
 };
-export function HostBulkUpdateDialog({
-  hosts,
-  ...props
-}: DialogProps & { hosts: HostInfo[] }) {
-  const [items, setItems] = useState<ConnectedHostUpdate[]>(() =>
-    hosts.map((host) => ({ host, state: "checking" })),
-  );
-  const [started, setStarted] = useState(false);
-  const operations = useHostOperations();
-  const state = useSyncExternalStore(
-    connection.subscribe,
-    connection.getSnapshot,
-  );
-  function change(key: string, patch: Partial<ConnectedHostUpdate>) {
-    setItems((rows) =>
-      rows.map((row) =>
-        row.host.publicKey === key ? { ...row, ...patch } : row,
-      ),
-    );
-  }
-  async function check(host: HostInfo, retry = false) {
-    const key = host.publicKey;
-    change(key, { state: "checking", error: undefined, plan: undefined });
-    try {
-      const plan = await prepareHostMaintenance(key, "update");
-      if (plan.error) change(key, { state: "failed", error: plan.error });
-      else if (retry && !needsStop(plan))
-        submit({ host, state: "confirmation", plan });
-      else change(key, { state: "confirmation", plan });
-    } catch {
-      change(key, { state: "failed", error: "request" });
-    }
-  }
-  const checked = useRef(false);
-  useEffect(() => {
-    if (checked.current) return;
-    checked.current = true;
-    for (const host of hosts) void check(host);
-  }, [hosts]);
-  function submit(item: ConnectedHostUpdate) {
-    const key = item.host.publicKey;
-    if (!item.plan || !canUpdateHost(key)) return;
-    setStarted(true);
-    change(key, { state: "submitted", error: undefined });
-    void performHostMaintenance(key, "update", item.plan).then((plan) => {
-      if (plan) change(key, { state: "confirmation", plan });
-    });
-  }
-  const rows = items.map((item): ConnectedHostUpdate => {
-    const key = item.host.publicKey;
-    if (sendingMaintenance(key, operations[key]))
-      return { ...item, state: "submitted", error: undefined };
-    if (item.state === "submitted") return item;
-    if (!state.connectedHosts.includes(key))
-      return { ...item, state: "disconnected", error: undefined };
-    if (!canUpdateHost(key)) {
-      if (state.observedHosts[key]?.maintenanceAvailable === false)
-        return { ...item, state: "failed", error: "service" };
-      return { ...item, state: "current", error: undefined };
-    }
-    return item;
-  });
-  return (
-    <HostUpdatesDialog
-      {...props}
-      open
-      items={rows}
-      operations={operations}
-      started={started}
-      onConfirm={submit}
-      onRetry={(host) => void check(host, true)}
-    />
-  );
-}
-
 export function HostUpdatesDialog({
   items,
   operations,
@@ -310,7 +197,7 @@ function HostUpdateRow({
   t: (key: string) => string;
   onOpenTerminal: (hostKey: string, terminalId: string) => void;
 }) {
-  const reason = item.error ?? status?.reason;
+  const reason = item.error ?? status?.reason ?? status?.webUiError;
   const retry = onRetry && (() => onRetry(item.host));
   return (
     <section
@@ -425,7 +312,8 @@ function HostUpdateRow({
             className="m-0 text-xs leading-relaxed text-status-failed-text wrap-anywhere"
             data-iori-state="host-maintenance-error"
           >
-            {t(failures[reason] ?? failures.request!)}
+            {updateOutcome(status, t) ??
+              t(failures[reason] ?? failures.request!)}
             {status?.stage && updateSteps[status.stage] && (
               <span className="block">
                 {t(updateSteps[status.stage]!)} · {t("Failed")}

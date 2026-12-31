@@ -23,6 +23,7 @@ import { handleFiles } from "./files.ts";
 import { handleAutomations } from "./automations.ts";
 import { handleSnippets } from "./snippets.ts";
 import { handleDevices } from "./devices.ts";
+import { handleWebUi } from "./webui.ts";
 import { handleMaintenance } from "./maintenance.ts";
 import { handleTeams } from "./teams.ts";
 import { handleCli } from "./cli.ts";
@@ -91,6 +92,7 @@ async function sendRequestResponse(
     inDomain(request, "devices")
   )
     return handleDevices(host, context, request);
+  if (inDomain(request, "webUi")) return handleWebUi(host, context, request);
   if (inDomain(request, "host"))
     return handleMaintenance(host, context, request);
   if (request.method === "team.handoff" || inDomain(request, "teams"))

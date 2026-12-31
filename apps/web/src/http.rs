@@ -105,6 +105,14 @@ impl Site {
         if request.method() == Method::POST && one(headers, "x-iori-request")? != Some(b"1") {
             return Err(StatusCode::FORBIDDEN);
         }
+        if matches!(path, "/api/updates/apply" | "/api/updates/channel")
+            && !self.secure
+            && !Url::parse(&self.origin).is_ok_and(|url| {
+                matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))
+            })
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
         Ok(())
     }
 }
@@ -159,6 +167,7 @@ pub fn assets(dir: Option<&FsPath>) -> io::Result<Assets> {
 }
 
 pub struct Web {
+    pub data_dir: std::path::PathBuf,
     pub site: Site,
     pub boot_id: String,
     assets: Assets,
@@ -199,6 +208,7 @@ impl Web {
         let mut boot_id = [0; 16];
         getrandom::fill(&mut boot_id).map_err(|_| Failure::new("boot_id", "crypto").advice(""))?;
         let web = Arc::new(Self {
+            data_dir: dir.to_owned(),
             site,
             boot_id: iori_client_core::encode_hex(boot_id),
             assets,
@@ -271,6 +281,7 @@ impl Web {
 pub fn router(web: Arc<Web>) -> Router {
     Router::new()
         .merge(push::routes())
+        .merge(crate::updates::routes(crate::updates::docker()))
         .route("/api/session", get(session))
         .route(
             "/api/invites/accept",
@@ -306,6 +317,7 @@ async fn protect(State(web): State<Arc<Web>>, mut request: Request, next: Next) 
         path if path.starts_with("/api/invites") => "invite",
         path if path.starts_with("/api/browsers") => "browser",
         path if path.starts_with("/api/push/") => "push",
+        path if path.starts_with("/api/updates/") => "updates",
         path if path.starts_with("/api/uploads/") => "upload",
         path if path.starts_with("/api/downloads") => "download",
         _ => "assets",

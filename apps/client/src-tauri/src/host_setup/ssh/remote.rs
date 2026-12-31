@@ -3,7 +3,7 @@ use base64::Engine;
 #[derive(Clone, Copy)]
 pub enum Shell {
     Probe,
-    Web,
+
     Linux,
     Windows,
 }
@@ -41,18 +41,6 @@ pub fn powershell(script: &str) -> String {
 pub fn command(shell: Shell, script: &str) -> String {
     match shell {
         Shell::Probe => format!("{script}\necho IORI_SETUP_PROBE_DONE\n"),
-        // A signed archive can exceed argv limits. Keep the script on stdin,
-        // and never include the response or stderr in SSH setup logs.
-        Shell::Web => format!(
-            r#"sh -s 2>/dev/null <<'IORI_WEB_SCRIPT'
-(
-set -e
-{script}
-) </dev/null
-IORI_WEB_SCRIPT
-printf 'IORI_SETUP {{"type":"done","code":%s}}\n' "$?"
-"#
-        ),
         Shell::Linux => {
             let inner = format!(
                 "sh -c {} </dev/null 2>&1; code=$?; printf 'IORI_SETUP {{\"type\":\"done\",\"code\":%s}}\\n' \"$code\"",
@@ -83,15 +71,7 @@ printf 'IORI_SETUP {{"type":"done","code":%s}}\n' "$?"
     }
 }
 
-pub fn probe(web: bool) -> String {
-    if web {
-        // Only identify the platform. No Host discovery or Node on this path.
-        let linux = r#"encode() { printf '%s' "$1" | base64 | tr -d '\n'; }
-printf 'IORI_SETUP {"type":"machine","os":"%s","cpu":"%s","user":"%s","installed":false}\n' "$(encode "$(uname -s)")" "$(encode "$(uname -m)")" "$(encode "$(id -un)")""#;
-        let windows = r#"function encode([string]$value) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($value)) }
-[Console]::WriteLine('IORI_SETUP ' + (ConvertTo-Json -Compress @{type='machine';os=(encode 'Windows');cpu=(encode $env:PROCESSOR_ARCHITECTURE);user=(encode $env:USERNAME);installed=$false}))"#;
-        return probe_command(linux, windows);
-    }
+pub fn probe() -> String {
     let linux = r#"encode() { printf '%s' "$1" | base64 | tr -d '\n'; }
 installed=false; if [ -f "$HOME/.local/lib/iori-host/iori-host" ] && systemctl --user is-enabled --quiet iori-host.service; then installed=true; fi
 printf 'IORI_SETUP {"type":"machine","os":"%s","cpu":"%s","user":"%s","home":"%s","installed":%s}\n' "$(encode "$(uname -s)")" "$(encode "$(uname -m)")" "$(encode "$(id -un)")" "$(encode "$HOME")" "$installed""#;

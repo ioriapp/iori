@@ -3,6 +3,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createHash, sign } from "node:crypto";
 import path from "node:path";
 import { output, version, assets } from "./common.mjs";
+export const signingKeyPath = "/root/.config/iori-release/signing-key.pem";
+
 export async function writeManifest(commit, acceptance) {
   const manifest = {
     version,
@@ -23,10 +25,6 @@ export async function writeManifest(commit, acceptance) {
   await writeFile(path.join(output, "release.json"), bytes);
   await writeFile(
     path.join(output, "release.json.sig"),
-    sign(
-      null,
-      bytes,
-      await readFile("/root/.config/iori-release/signing-key.pem"),
-    ),
+    sign(null, bytes, await readFile(signingKeyPath)),
   );
 }

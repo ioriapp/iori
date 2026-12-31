@@ -103,88 +103,15 @@ export type UnifiedPushState = {
   subscription?: UnifiedPushSubscription;
 };
 
-export type WebSetupHost = { publicKey: string; hostName: string };
-export type ListenScope = "loopback" | "any";
-export type WebSetupStatus = {
-  supported: boolean;
-  installed: boolean;
-  running: boolean;
-  version?: string;
-  clientVersion: string;
-  updateAvailable: boolean;
-  publicUrl?: string;
-  listen?: string;
-  bootId?: string;
-  webPublicKey?: string;
-  controlError?: boolean;
-  hosts: WebSetupHost[];
-  manualInstallDetected: boolean;
-  localHost?: WebSetupHost & { connectionScope?: HostInfo["connectionScope"] };
-};
-export type WebSetupTarget = {
-  id: string;
-  kind: "local" | "ssh";
-  sshDestination?: string;
-  remoteUser?: string;
-  webPublicKey?: string;
-  publicUrl?: string;
-  listen?: string;
-  lastCheckedAt?: number;
-  coLocatedHost?: WebSetupHost;
-};
-export type WebSetupLingerStatus = "enabled" | "disabled" | "unknown";
-export type WebSetupRemoteEnv = {
-  session: string;
-  destination: string;
-  ipv4Addresses?: string[];
-  os: "linux" | "other";
-  arch: "x64" | "arm64" | "other";
-  user: string;
-  systemdAvailable: boolean;
-  linger: WebSetupLingerStatus;
-  lingerCommand?: string;
-  installed: boolean;
-  running: boolean;
-  manualInstallDetected: boolean;
-  status?: WebSetupStatus;
-  tailscale?: WebSetupTailscaleStatus;
-};
-export type WebSetupTailscalePersistence =
-  "background" | "service" | "foreground";
-export type WebSetupTailscaleStatus = {
-  ipv4Addresses?: string[];
-  foregroundOnlyOnTarget?: boolean;
-  installed: boolean;
-  loggedIn: boolean;
-  backendState?: string;
-  dnsName?: string;
-  magicDnsEnabled?: boolean;
-  httpsAvailable?: boolean;
-  statusReadError?: boolean;
-  serveReadError?: boolean;
-  existingRules: {
-    host: string;
-    httpsPort: number;
-    path: string;
-    target: string;
-    funnel: boolean;
-    persistence: WebSetupTailscalePersistence;
-  }[];
-  otherHttpsServicesOnHost: boolean;
-  funnelOnTarget: boolean;
-  suggestedLocalPort: number;
-  matchedRule?: {
-    httpsPort: number;
-    publicUrl: string;
-    target: string;
-    funnel: boolean;
-    persistence: WebSetupTailscalePersistence;
-  };
-  recommendedHttpsPort: number;
-  recommendedCommand?: string;
-  removeCommand?: string;
-};
-export type WebSetupStage = "download" | "verify" | "configure" | "start";
+export type {
+  ListenScope,
+  WebUiStatus as WebSetupStatus,
+  WebUiTailscaleStatus as WebSetupTailscaleStatus,
+  WebUiHost as WebSetupHost,
+  WebUiInvite as WebSetupInvite,
+  WebUiBrowser as WebSetupBrowser,
+  WebUiInviteStatus as WebSetupInviteStatus,
+} from "@iori/protocol";
 export type WebSetupVerification =
   | "ok"
   | "different_service"
@@ -192,23 +119,6 @@ export type WebSetupVerification =
   | "tls_error"
   | "unreachable"
   | "redirect";
-export type WebSetupInvite = {
-  id: string;
-  code: string;
-  inviteUrl: string;
-  expiresAt: number;
-};
-export type WebSetupBrowser = {
-  id: string;
-  name: string;
-  createdAt: number;
-  lastUsedAt: number;
-};
-export type WebSetupInviteStatus = {
-  status: "pending" | "registered" | "expired" | "cancelled";
-  browser?: WebSetupBrowser;
-};
-
 function webSetupInvoke<T>(command: string, args?: Record<string, unknown>) {
   if (isProductWeb || mobile)
     return Promise.reject<T>(new Error("unsupported"));
@@ -292,151 +202,13 @@ export const native = {
     listen<string>("native://host-setup-stage", ({ payload }) => fn(payload)),
   onHostSetupLinger: (fn: () => void) =>
     listen<null>("native://host-setup-linger", () => fn()),
-  webSetupTargetsList: (): Promise<WebSetupTarget[]> =>
-    isProductWeb || mobile
-      ? Promise.resolve([])
-      : webSetupInvoke<WebSetupTarget[]>("native_web_setup_targets_list"),
-  webSetupTargetRemove: (targetId: string) =>
-    webSetupInvoke<void>("native_web_setup_target_remove", { targetId }),
-  webSetupTargetUpdateDestination: (targetId: string, session: string) =>
-    webSetupInvoke<
-      | { updated: true; target: WebSetupTarget }
-      | { conflict: "different_webui"; webPublicKey: string }
-    >("native_web_setup_target_update_destination", { targetId, session }),
   webSetupVerifyPublicUrl: (publicUrl: string, expectedBootId?: string) =>
     webSetupInvoke<WebSetupVerification>("native_web_setup_verify_public_url", {
       publicUrl,
       expectedBootId,
     }),
-  webSetupSshConnect: (destination: string, session: string) =>
-    webSetupInvoke<WebSetupRemoteEnv>("native_web_setup_ssh_connect", {
-      destination,
-      session,
-    }),
-  webSetupSshDisconnect: (session: string) =>
-    webSetupInvoke<void>("native_web_setup_ssh_disconnect", { session }),
-  webSetupSshCheckEnv: (session: string) =>
-    webSetupInvoke<WebSetupRemoteEnv>("native_web_setup_ssh_check_env", {
-      session,
-    }),
-  webSetupSshTailscaleStatus: (session: string, localPort?: number) =>
-    webSetupInvoke<WebSetupTailscaleStatus>(
-      "native_web_setup_ssh_tailscale_status",
-      { session, localPort },
-    ),
-  webSetupSshRegister: (session: string) =>
-    webSetupInvoke<{ target: WebSetupTarget; status: WebSetupStatus }>(
-      "native_web_setup_ssh_register",
-      { session },
-    ),
-  webSetupSshInstall: (
-    session: string,
-    options: {
-      publicUrl: string;
-      localPort: number;
-      accessMode: "tailscale" | "custom";
-      listenScope?: ListenScope;
-      targetId?: string;
-    },
-  ) =>
-    webSetupInvoke<{
-      target: WebSetupTarget;
-      status: WebSetupStatus;
-      linger: WebSetupLingerStatus;
-      lingerCommand?: string;
-    }>("native_web_setup_ssh_install", { session, options }),
-  webSetupSshAction: <T = unknown>(
-    session: string,
-    targetId: string,
-    action:
-      | "status"
-      | "start"
-      | "stop"
-      | "restart"
-      | "update"
-      | "change_url"
-      | "add_local_host"
-      | "browsers_list"
-      | "browser_revoke"
-      | "invite_create"
-      | "invite_status"
-      | "invite_cancel"
-      | "uninstall",
-    params?: Record<string, unknown>,
-  ) =>
-    webSetupInvoke<T>("native_web_setup_ssh_action", {
-      session,
-      targetId,
-      action,
-      params,
-    }),
-  webSetupStatus: (): Promise<WebSetupStatus> =>
-    isProductWeb || mobile
-      ? Promise.resolve({
-          supported: false,
-          installed: false,
-          running: false,
-          clientVersion: "",
-          updateAvailable: false,
-          hosts: [],
-          manualInstallDetected: false,
-        })
-      : invoke<WebSetupStatus>("native_web_setup_status"),
-  webSetupTailscaleStatus: (localPort?: number, listenScope?: ListenScope) =>
-    webSetupInvoke<WebSetupTailscaleStatus>(
-      "native_web_setup_tailscale_status",
-      { localPort, listenScope },
-    ),
-  webSetupInstall: (
-    publicUrl: string,
-    localPort: number,
-    listenScope?: ListenScope,
-  ) =>
-    webSetupInvoke<void>("native_web_setup_install", {
-      publicUrl,
-      localPort,
-      listenScope,
-    }),
-  webSetupUpdate: () => webSetupInvoke<void>("native_web_setup_update"),
-  webSetupStart: () => webSetupInvoke<void>("native_web_setup_start"),
-  webSetupStop: () => webSetupInvoke<void>("native_web_setup_stop"),
-  webSetupRestart: () => webSetupInvoke<void>("native_web_setup_restart"),
-  webSetupChangeUrl: (publicUrl: string, listenScope?: ListenScope) =>
-    webSetupInvoke<void>("native_web_setup_change_url", {
-      publicUrl,
-      listenScope,
-    }),
-  webSetupUninstall: (deleteData: boolean) =>
-    webSetupInvoke<{ removeCommand?: string }>("native_web_setup_uninstall", {
-      deleteData,
-    }),
-  webSetupVerifyUrl: () =>
-    webSetupInvoke<WebSetupVerification>("native_web_setup_verify_url"),
-  webSetupInviteCreate: (name?: string) =>
-    webSetupInvoke<WebSetupInvite>("native_web_setup_invite_create", { name }),
-  webSetupInviteStatus: (id: string) =>
-    webSetupInvoke<WebSetupInviteStatus>("native_web_setup_invite_status", {
-      id,
-    }),
-  webSetupInviteCancel: (id: string) =>
-    webSetupInvoke<{ cancelled: boolean }>("native_web_setup_invite_cancel", {
-      id,
-    }),
-  webSetupBrowsersList: () =>
-    webSetupInvoke<WebSetupBrowser[]>("native_web_setup_browsers_list"),
-  webSetupBrowsersRevoke: (id: string) =>
-    webSetupInvoke<boolean>("native_web_setup_browsers_revoke", { id }),
-  webSetupAddLocalHost: (deviceName?: string) =>
-    webSetupInvoke<{ alreadyRegistered: boolean; host: WebSetupHost }>(
-      "native_web_setup_add_local_host",
-      { deviceName },
-    ),
-  onWebSetupStage: (fn: (stage: WebSetupStage) => void) =>
-    isProductWeb || mobile
-      ? Promise.resolve(() => {})
-      : listen<WebSetupStage>("native://web-setup-stage", ({ payload }) =>
-          fn(payload),
-        ),
+  releaseChannels: (includePrerelease: boolean) =>
+    invoke<unknown>("native_release_channels", { includePrerelease }),
   updateOptions: () =>
     invoke<import("./updates/controller.ts").UpdateOptions | null>(
       "native_update_options",

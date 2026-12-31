@@ -1,24 +1,18 @@
 import { useSyncExternalStore } from "react";
 import { uninstallFlow } from "./uninstall-flow.ts";
 import {
-  compareVersions,
-  type HostInfo,
+  type MaintenanceParams,
   type MaintenanceKind,
   type MaintenancePlan,
   type MaintenanceStatus,
 } from "@iori/protocol";
 import release from "../../../../release-version.json";
-import source from "../../../../release-source.txt?raw";
 import { connection } from "../connection.ts";
+import { checkUpdate } from "./controller.ts";
 import { randomUuid } from "../random-uuid.ts";
 
 export const clientVersion = release.version;
-export const hostReleaseNotes = `${source.trim()}/tag/v${clientVersion}`;
-export function hostNeedsUpdate(host: HostInfo | undefined) {
-  return Boolean(
-    host?.version && compareVersions(host.version, clientVersion) < 0,
-  );
-}
+type Target = MaintenanceParams["host.update.prepare"];
 export function needsStop(plan: MaintenancePlan) {
   return (
     plan.targets.length > 0 || (!plan.canContinue && plan.hasOpenTerminals)
@@ -30,6 +24,7 @@ type Operation = {
   sentOn?: string;
   /** This Client asked for it: only then can "unknown" mean the request was lost. */
   requestedHere?: boolean;
+  includeWebUi?: boolean;
 };
 let operations: Record<string, Operation> = {};
 const listeners = new Set<() => void>();
@@ -39,9 +34,19 @@ function change(hostKey: string, operation: Operation) {
   // the previous instance. Keep that result when messages cross in flight.
   if (
     current?.status.operationId === operation.status.operationId &&
-    current.status.phase === "succeeded"
+    current.status.phase === "succeeded" &&
+    (operation.status.phase !== "succeeded" || !operation.status.webUiError)
   )
     return;
+  const mismatch = (status: MaintenanceStatus) =>
+    status.reason === "version_mismatch" ||
+    status.webUiError === "version_mismatch";
+  if (
+    mismatch(operation.status) &&
+    (current?.status.operationId !== operation.status.operationId ||
+      !mismatch(current.status))
+  )
+    void checkUpdate(true);
   operations = { ...operations, [hostKey]: operation };
   for (const listener of listeners) listener();
 }
@@ -72,18 +77,6 @@ export function sendingMaintenance(key: string, operation = operations[key]) {
     inProgress(operation.status),
   );
 }
-export function canUpdateHost(key: string) {
-  const state = connection.getSnapshot();
-  const host = state.observedHosts[key];
-  return (
-    hostNeedsUpdate(host) &&
-    host?.maintenanceAvailable !== false &&
-    state.connectedHosts.includes(key) &&
-    !connection.isRevoked(key) &&
-    !sendingMaintenance(key) &&
-    !inProgress(state.removals[key]?.status)
-  );
-}
 export function startHostMaintenance() {
   const stop = connection.subscribeHostEvents((hostKey, event) => {
     const current = operations[hostKey];
@@ -105,6 +98,9 @@ export function startHostMaintenance() {
         requestedHere:
           current?.status.operationId === event.status.operationId &&
           current.requestedHere,
+        includeWebUi:
+          current?.status.operationId === event.status.operationId &&
+          current.includeWebUi,
         status: event.status,
       });
     } else if (event.type === "snapshot" && current) {
@@ -117,7 +113,9 @@ export function startHostMaintenance() {
       const { status } = current;
       if (status.phase === "succeeded") return;
       if (
-        (status.kind === "update" && event.host.version === status.version) ||
+        (status.kind === "update" &&
+          !current.includeWebUi &&
+          event.host.version === status.version) ||
         (status.kind === "restart" &&
           event.host.instanceId &&
           event.host.instanceId !== current.instanceId)
@@ -150,10 +148,19 @@ export function startHostMaintenance() {
             });
           else if (
             operations[hostKey]?.status === status &&
+            current.includeWebUi &&
+            event.host.version === status.version &&
+            status.phase !== "failed"
+          )
+            change(hostKey, {
+              ...current,
+              status: { ...status, phase: "succeeded", completed: ["host"] },
+            });
+          else if (
+            operations[hostKey]?.status === status &&
             current.requestedHere &&
             status.phase !== "failed" &&
-            event.host.instanceId &&
-            event.host.instanceId === current.instanceId
+            !sendingMaintenance(hostKey)
           )
             // A received operation may briefly fail here before its status event arrives.
             change(hostKey, {
@@ -182,16 +189,16 @@ export function startHostMaintenance() {
 export async function prepareHostMaintenance(
   hostKey: string,
   kind: MaintenanceKind,
+  target?: Target,
 ): Promise<MaintenancePlan> {
+  if (kind === "update" && !target) throw new Error("Missing update target");
   const result =
     kind === "update"
-      ? await connection.requestHost(hostKey, "host.update.prepare", {
-          version: clientVersion,
-        })
+      ? await connection.requestHost(hostKey, "host.update.prepare", target!)
       : kind === "uninstall"
         ? await connection.requestHost(hostKey, "host.uninstall.prepare", {})
         : await connection.requestHost(hostKey, "host.restart.prepare", {});
-  if (!result?.ok) throw new Error("prepare");
+  if (!result?.ok) throw new Error(result?.error.code ?? "prepare");
   return result.result;
 }
 export async function performHostMaintenance(
@@ -199,15 +206,19 @@ export async function performHostMaintenance(
   kind: MaintenanceKind,
   plan: MaintenancePlan,
   deleteData = false,
+  target?: Target,
 ) {
   if (kind === "uninstall") {
     await uninstallFlow.open(hostKey);
     await uninstallFlow.start(hostKey, { deleteData });
     return;
   }
+  if (kind === "update" && !target) throw new Error("Missing update target");
   // All entry points share the same reservation, made before the first await.
   if (
     sendingMaintenance(hostKey) ||
+    inProgress(connection.getSnapshot().removals[hostKey]?.status) ||
+    connection.isRevoked(hostKey) ||
     !connection.getSnapshot().connectedHosts.includes(hostKey)
   )
     return;
@@ -216,11 +227,12 @@ export async function performHostMaintenance(
     operationId,
     kind,
     phase: kind === "update" ? "downloading" : "restarting",
-    ...(kind === "update" ? { version: clientVersion } : {}),
+    ...(kind === "update" ? { version: target!.version } : {}),
   };
   const operation = {
     status,
     requestedHere: true,
+    includeWebUi: target?.includeCoLocatedWebUi,
     sentOn: connection.connectionIdOf(hostKey),
     instanceId: connection.getSnapshot().observedHosts[hostKey]?.instanceId,
   };
@@ -243,7 +255,7 @@ export async function performHostMaintenance(
         ? await connection.requestHost(
             hostKey,
             "host.update",
-            { ...input, version: clientVersion },
+            { ...input, ...target! },
             operationId,
           )
         : await connection.requestHost(
@@ -268,7 +280,10 @@ export async function performHostMaintenance(
       const failed: MaintenanceStatus = {
         ...status,
         phase: "failed",
-        reason: "request",
+        reason:
+          result.error.code === "version_mismatch"
+            ? "version_mismatch"
+            : "request",
       };
       change(hostKey, { ...operation, status: failed });
     }
@@ -276,4 +291,43 @@ export async function performHostMaintenance(
     // A disconnected response is not an operation failure. Reconnection reads
     // the outcome; it never resends the update or restart.
   }
+}
+
+export function clearWebUiFailure(key: string) {
+  const current = operations[key];
+  if (
+    !current ||
+    current.status.kind !== "update" ||
+    !current.status.webUiError
+  )
+    return;
+  operations = { ...operations };
+  delete operations[key];
+  for (const listener of listeners) listener();
+}
+
+export function waitForHostUpdate(key: string) {
+  const id = operations[key]?.status.operationId;
+  return new Promise<MaintenanceStatus | undefined>((resolve) => {
+    function done() {
+      const status = operations[key]?.status;
+      if (
+        status?.operationId !== id ||
+        !inProgress(status) ||
+        (!sendingMaintenance(key) &&
+          (status?.phase !== "restarting" ||
+            connection.getSnapshot().connectedHosts.includes(key))) ||
+        !connection
+          .getSnapshot()
+          .initial?.hosts.some((host) => host.publicKey === key)
+      ) {
+        stop();
+        unsubscribe();
+        resolve(status);
+      }
+    }
+    const stop = subscribe(done);
+    const unsubscribe = connection.subscribe(done);
+    done();
+  });
 }

@@ -109,6 +109,7 @@ try {
   distribution.publish();
   const action = (name) => `[data-iori-action="${name}"]`;
   stage("check for new version");
+  await openSettingsSection(client.screen, "updates");
   await client.screen.click(action("update-check"));
   await client.screen.wait('[data-iori-state="update-version"]');
   assert.equal(
@@ -155,7 +156,7 @@ try {
   );
   stage("saved Host and draft after restart");
   await assertDraft(client.screen, teamId);
-  await openSettingsSection(client.screen, "general");
+  await openSettingsSection(client.screen, "updates");
   await client.screenshot("after");
   result.phases.push("registered Host and draft retained");
   result.passed = true;

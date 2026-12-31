@@ -17,14 +17,7 @@ import {
   DropdownMenuItem,
   DropdownMenuContent,
 } from "./components/ui/dropdown-menu.tsx";
-import { HostBulkUpdateDialog } from "./updates/ConnectedHostUpdates.tsx";
-import { UpdateMark } from "./updates/UpdateSettings.tsx";
-import {
-  canUpdateHost,
-  hostNeedsUpdate,
-  sendingMaintenance,
-  useHostOperations,
-} from "./updates/host-controller.ts";
+import { UpdateSettings } from "./updates/UpdateSettings.tsx";
 import { cn } from "cn";
 import { connection } from "./connection.ts";
 import { readFolderHistory } from "./workspace/folder-history.ts";
@@ -34,7 +27,6 @@ import { MobileListBack } from "./MobileListBack.tsx";
 import { useIsMobile } from "./hooks/use-mobile.ts";
 import { useWebBackDepth } from "./hooks/use-web-back.ts";
 import { AsyncState } from "./components/AsyncState.tsx";
-
 import {
   PageBody,
   PageHeader,
@@ -70,10 +62,7 @@ import { KeyboardSettings } from "./KeyboardSettings.tsx";
 import type { TerminalAccessoryLayout } from "./terminal/terminal-accessory-layout.ts";
 import type { UnifiedPushSettingsState } from "./unified-push.ts";
 import type { UninstallActions } from "./updates/HostUninstallDialog.tsx";
-import {
-  HostVersionSettings,
-  type HeaderUpdate,
-} from "./updates/HostVersionSettings.tsx";
+import { HostVersionSettings } from "./updates/HostVersionSettings.tsx";
 import { useUninstallFlow } from "./updates/uninstall-flow.ts";
 import {
   ConnectionSettings,
@@ -81,7 +70,6 @@ import {
 } from "./settings/ConnectionSettings.tsx";
 import { DevicesSettings } from "./settings/DevicesSettings.tsx";
 import { MobileWebUiSettings } from "./settings/MobileWebUiSettings.tsx";
-import { useWebSetupStatus } from "./settings/web-setup/status.ts";
 import { WebBrowsersSettings } from "./settings/WebBrowsersSettings.tsx";
 import { DisplaySettings } from "./settings/DisplaySettings.tsx";
 import { GeneralSettings } from "./settings/GeneralSettings.tsx";
@@ -104,7 +92,6 @@ import {
   InstantSavedStatus,
   SettingsDirtyContext,
   type MobileWebUiPreselect,
-  type KnownHostTarget,
   type Preferences,
   type SettingsSection,
 } from "./settings/shared.tsx";
@@ -430,7 +417,7 @@ function SettingsContent({
   const mobileInput = native.isWebRuntime
     ? isMobile
     : Boolean(state.initial?.mobile);
-  const webSetupSupported = !native.isProductWeb && !mobileInput;
+  const webSetupSupported = !native.isProductWeb && !state.initial?.mobile;
   const defaultSection = native.isProductWeb ? "display" : "general";
   const current =
     (section === "keyboard" && !mobileInput) ||
@@ -443,10 +430,7 @@ function SettingsContent({
     initialDetail && scope !== "web",
   );
   const details = !isMobile || mobileDetail;
-  const [batch, setBatch] = useState<{
-    hosts: HostInfo[];
-    trigger: HTMLButtonElement;
-  }>();
+  const [focusUpdate, setFocusUpdate] = useState<string>();
   const { callbacks, register: backFor } = useSectionBack();
   useWebBackDepth(Number(open && mobileDetail && isMobile));
   useEffect(() => {
@@ -455,8 +439,7 @@ function SettingsContent({
       const child = [...callbacks.current.values()].at(-1);
       if (pendingLeave.current) {
         if (!leaveSaving) finishLeave(false);
-      } else if (batch) setBatch(undefined);
-      else if (child) child();
+      } else if (child) child();
       else if (isMobile && mobileDetail) leave(() => setMobileDetail(false));
       else leave(() => onOpenChange(false));
     });
@@ -470,7 +453,6 @@ function SettingsContent({
     leave,
     onOpenChange,
     callbacks,
-    batch,
     leaveSaving,
   ]);
 
@@ -523,18 +505,7 @@ function SettingsContent({
       onHostChange(activeKey);
   }, [open, scope, selectedHostKey, hosts, activeKey, onHostChange]);
   const hostKey = host?.publicKey;
-  const operations = useHostOperations();
-  const candidates = hosts.filter((item) => canUpdateHost(item.publicKey));
   const uninstall = useUninstallFlow(hostKey ?? "");
-  const webSetup = useWebSetupStatus(open && webSetupSupported);
-  const localHostKey = webSetup.status?.localHost?.publicKey;
-  const knownHosts: KnownHostTarget[] = hosts.map(
-    ({ publicKey, hostName, sshDestination }) => ({
-      publicKey,
-      hostName,
-      sshDestination,
-    }),
-  );
   const [mobileWebUiPreselect, setMobileWebUiPreselect] = useState(
     initialWebUiPreselect,
   );
@@ -555,6 +526,7 @@ function SettingsContent({
       path === repositoryPath &&
       (!isDeviceSection || current === next);
     const select = () => {
+      setFocusUpdate(next === "updates" ? key : undefined);
       setDirect(false);
       setInstantSaved(false);
       setReturned(false);
@@ -562,13 +534,12 @@ function SettingsContent({
         setMobileWebUiPreselect({
           hostPublicKey: key,
           hostName: host.hostName,
-          sshDestination: host.sshDestination,
         });
       }
       if (key !== undefined) onHostChange(key);
       onRepositoryChange(path);
       changeSection(next);
-      setMobileDetail(detail && scopeOf(next) !== "web");
+      setMobileDetail(detail && scopeOf(next) !== "web" && next !== "updates");
     };
     if (same) select();
     else leave(select);
@@ -578,6 +549,7 @@ function SettingsContent({
     if (value === "device") choose(defaultSection, undefined, undefined, false);
     if (value === "host") choose("connection", activeKey, undefined, false);
     if (value === "workspace") choose("commands", undefined, undefined, false);
+    if (value === "updates") choose("updates", undefined, undefined, false);
     if (value === "web")
       choose(
         native.isProductWeb ? "browsers" : "mobileWebUi",
@@ -594,10 +566,6 @@ function SettingsContent({
           (id) =>
             id !== "git" || repository?.kind === "git" || current === "git",
         );
-  const [headerUpdate, setHeaderUpdate] = useState<HeaderUpdate>();
-  const openUpdate = useRef<((trigger: HTMLButtonElement) => void) | null>(
-    null,
-  );
   const [overflow, setOverflow] = useState(false);
   const [direct, setDirect] = useState(initialDetail || !!editorSettings);
   const hasChapters =
@@ -672,8 +640,6 @@ function SettingsContent({
     );
   const dirty = dirtySettings(editors.current);
   const pendingChapters = new Set(dirty.map((editor) => editor.chapter));
-  const needsUpdate =
-    !!hostKey && hostNeedsUpdate(state.observedHosts[hostKey]);
   const mark = (id: SettingsSection) => (
     <>
       {pendingChapters.has(id) && (
@@ -682,7 +648,6 @@ function SettingsContent({
           aria-label={t("Unsaved changes")}
         />
       )}
-      {id === "version" && <UpdateMark t={t} available={needsUpdate} />}
     </>
   );
   const chapterToFocus = useRef<SettingsSection | undefined>(undefined);
@@ -692,7 +657,7 @@ function SettingsContent({
         <Button variant="ghost">
           {t("Contents")}
           <ChevronDown />
-          {scope === "host" && mark("version")}
+
           {hasUnsavedChanges && (
             <span
               className="size-2 shrink-0 rounded-full bg-status-waiting"
@@ -803,10 +768,9 @@ function SettingsContent({
             actions: uninstallActions,
             onClose: onUninstallClose,
           }}
-          onClientUpdate={() => choose("general")}
+          onClientUpdate={() => choose("updates", host.publicKey)}
           onNestedBack={backFor("version")}
-          updateRef={openUpdate}
-          onHeaderUpdate={setHeaderUpdate}
+
           onLeave={leave}
           disconnectedSeconds={
             disconnectedAt ? (Date.now() - disconnectedAt) / 1000 : 0
@@ -1002,43 +966,41 @@ function SettingsContent({
           className="min-h-0 min-w-0 flex-1 gap-0"
           activationMode="manual"
         >
-          <SettingsTabs
-            scope={scope}
-            hasUpdate={hosts.some((item) =>
-              hostNeedsUpdate(state.observedHosts[item.publicKey]),
-            )}
-            t={t}
-          />
+          <SettingsTabs scope={scope} t={t} />
           <TabsContent value={scope} className="flex min-h-0 min-w-0 flex-1">
             <SettingsDirtyContext.Provider value={reportDirty}>
-              {scope === "web" ? (
+              {scope === "updates" ? (
+                <UpdateSettings
+                  focusKey={focusUpdate}
+                  t={t}
+                  onOpenTerminal={onOpenTerminal}
+                  receiveDevelopmentVersions={
+                    preferences.receiveDevelopmentVersions ?? false
+                  }
+                  onDevelopmentVersionsChange={(receiveDevelopmentVersions) =>
+                    onPreferencesChange({ receiveDevelopmentVersions })
+                  }
+                  preferenceError={preferenceError(
+                    "receiveDevelopmentVersions",
+                  )}
+                />
+              ) : scope === "web" ? (
                 current === "mobileWebUi" ? (
                   <MobileWebUiSettings
-                    knownHosts={knownHosts}
+                    hosts={hosts}
+                    state={state}
+                    onOpenUpdates={(key) => choose("updates", key)}
                     mobile={isMobile}
                     preselect={mobileWebUiPreselect}
                     onConsumePreselect={() =>
                       setMobileWebUiPreselect(undefined)
                     }
-                    status={webSetup.status}
-                    localDevices={
-                      localHostKey
-                        ? connection.devicesOf(localHostKey).devices
-                        : undefined
-                    }
-                    refresh={webSetup.refresh}
-                    failed={webSetup.failed}
                     language={language}
                     t={t}
-                    clientOs={state.initial?.clientOs}
                     onNestedBack={backFor("web")}
-                    onInviteFromHost={
-                      hosts.length
-                        ? () =>
-                            choose("devices", hostKey ?? hosts[0]?.publicKey)
-                        : undefined
+                    onOpenHost={(key) =>
+                      choose("connection", key, undefined, !!key)
                     }
-                    onOpenDevices={(key) => choose("devices", key)}
                   />
                 ) : (
                   <section className="min-w-0 flex-1 overflow-y-auto bg-background px-8 pt-6 pb-14 mobile:px-4">
@@ -1072,13 +1034,6 @@ function SettingsContent({
                     onSelect={choose}
                     onRegisterNewHost={onAdd}
                     onRetry={(key) => void load(key)}
-                    updateCount={candidates.length}
-                    onBulkUpdate={(event) =>
-                      setBatch({
-                        hosts: candidates,
-                        trigger: event.currentTarget,
-                      })
-                    }
                     t={t}
                   />
                   <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -1108,44 +1063,26 @@ function SettingsContent({
                           actions={
                             <>
                               {scope === "host" &&
-                                (state.connectedHosts.includes(host.publicKey)
-                                  ? needsUpdate &&
-                                    host.maintenanceAvailable !== false && (
-                                      <Button
-                                        pending={headerUpdate?.pending}
-                                        disabled={sendingMaintenance(
-                                          host.publicKey,
-                                          operations[host.publicKey],
-                                        )}
-                                        onClick={(event) =>
-                                          openUpdate.current?.(
-                                            event.currentTarget,
-                                          )
-                                        }
-                                      >
-                                        {t("Update")}
-                                      </Button>
-                                    )
-                                  : !connection.isRevoked(host.publicKey) && (
-                                      <Button
-                                        variant="outline"
-                                        data-iori-action="reconnect"
-                                        onClick={() =>
-                                          void connection.waitForHost(
-                                            host.publicKey,
-                                          )
-                                        }
-                                      >
-                                        {t("Reconnect")}
-                                      </Button>
-                                    ))}
+                                !state.connectedHosts.includes(
+                                  host.publicKey,
+                                ) &&
+                                !connection.isRevoked(host.publicKey) && (
+                                  <Button
+                                    variant="outline"
+                                    data-iori-action="reconnect"
+                                    onClick={() =>
+                                      void connection.waitForHost(
+                                        host.publicKey,
+                                      )
+                                    }
+                                  >
+                                    {t("Reconnect")}
+                                  </Button>
+                                )}
                               {toc}
                             </>
                           }
                         />
-                        {headerUpdate && !headerUpdate.pending && (
-                          <ErrorMessage message={headerUpdate.error} />
-                        )}
                       </div>
                     )}
                     <div
@@ -1273,15 +1210,6 @@ function SettingsContent({
             </SettingsDirtyContext.Provider>
           </TabsContent>
         </Tabs>
-        {batch && (
-          <HostBulkUpdateDialog
-            hosts={batch.hosts}
-            trigger={batch.trigger}
-            dismiss={() => setBatch(undefined)}
-            t={t}
-            onOpenTerminal={onOpenTerminal}
-          />
-        )}
         <UnsavedChangesDialog
           filePath={[
             targetName,

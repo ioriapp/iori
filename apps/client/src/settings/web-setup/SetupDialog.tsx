@@ -1,3 +1,4 @@
+import { webUi, failureMessage } from "./actions.ts";
 import { useEffect, useRef, useState } from "react";
 import { FlowDialog } from "../../components/flow/FlowDialog.tsx";
 import { Status, Text, Warning } from "../../components/flow/Notice.tsx";
@@ -11,9 +12,8 @@ import {
 } from "../../components/ui/tabs.tsx";
 import {
   native,
-  type ClientOs,
+  type HostInfo,
   type ListenScope,
-  type WebSetupRemoteEnv,
   type WebSetupStatus,
   type WebSetupTailscaleStatus,
 } from "../../native.ts";
@@ -42,9 +42,7 @@ function httpsOrigin(value: string) {
 
 export function SetupDialog({
   status,
-  remote,
   recheck,
-  clientOs,
   localHost,
   t,
   progress,
@@ -53,10 +51,8 @@ export function SetupDialog({
   onSubmit,
 }: {
   status?: WebSetupStatus;
-  remote?: WebSetupRemoteEnv;
-  recheck?: () => void;
-  clientOs?: ClientOs;
-  localHost?: WebSetupStatus["localHost"];
+  recheck: () => void;
+  localHost: HostInfo;
   t: Translate;
   progress?: string;
   error?: string;
@@ -69,14 +65,13 @@ export function SetupDialog({
     listenScope: ListenScope,
   ) => void;
 }) {
-  const mac = !remote && clientOs === "macos";
   const [change] = useState(!!status?.installed);
   const currentScope =
-    change && status?.listen?.startsWith("0.0.0.0:") ? "any" : "loopback";
-  const [manual, setManual] = useState(currentScope === "any");
+    change && status?.listen?.startsWith("0.0.0.0:") ? "all_ipv4" : "loopback";
+  const [manual, setManual] = useState(currentScope === "all_ipv4");
   const [proxyScope, setProxyScope] = useState<ListenScope>(currentScope);
   const listenScope = manual ? proxyScope : "loopback";
-  const probeScope = remote || change ? undefined : listenScope;
+
   const [url, setUrl] = useState(status?.publicUrl ?? "");
   const [hostKey, setHostKey] = useState<string>();
   const addHost = !!hostKey && hostKey === localHost?.publicKey;
@@ -87,31 +82,27 @@ export function SetupDialog({
   const [trustedServeHost, setTrustedServeHost] = useState<string>();
   const [tailscale, setTailscale] = useState<
     WebSetupTailscaleStatus | undefined
-  >(remote?.tailscale);
-  const [reading, setReading] = useState(!remote?.tailscale);
-  const [readError, setReadError] = useState(false);
+  >(status?.tailscale);
+  const [reading, setReading] = useState(!status?.tailscale);
+  const [readError, setReadError] = useState<string>();
   const [request, setRequest] = useState<{ port?: number }>({});
   useEffect(() => {
-    if (!request.port && remote?.tailscale) {
-      setTailscale(remote.tailscale);
+    if (!request.port && status?.tailscale) {
+      setTailscale(status.tailscale);
       setReading(false);
       return;
     }
     let active = true;
     setReading(true);
-    void (
-      remote
-        ? native.webSetupSshTailscaleStatus(remote.session, request.port)
-        : native.webSetupTailscaleStatus(request.port, probeScope)
-    )
+    void webUi(localHost.publicKey, "webUi.tailscale.status", {})
       .then(
         (result) => {
           if (!active) return;
-          setReadError(false);
+          setReadError(undefined);
           setTailscale(result);
         },
-        () => {
-          if (active) setReadError(true);
+        (cause) => {
+          if (active) setReadError(failureMessage("tailscale", cause));
         },
       )
       .finally(() => {
@@ -120,7 +111,7 @@ export function SetupDialog({
     return () => {
       active = false;
     };
-  }, [request, remote, probeScope]);
+  }, [request, status?.tailscale, localHost.publicKey]);
 
   // Keep the port shown to the user. A new scan without it would skip the new forwarding rule.
   const port =
@@ -143,7 +134,7 @@ export function SetupDialog({
     !blocked &&
     !reading &&
     !unavailable &&
-    !(remote && !change && !manual && tailscale?.foregroundOnlyOnTarget) &&
+    !(!change && !manual && tailscale?.foregroundOnlyOnTarget) &&
     (manual || !needsTrust || confirmed) &&
     (!change ||
       destination !== status?.publicUrl ||
@@ -180,9 +171,7 @@ export function SetupDialog({
     </Warning>
   );
   const check = () => setRequest({ port });
-  const serveError = t(
-    "Could not read Tailscale Serve settings. Check that you can run tailscale serve status.",
-  );
+  const serveError = t(readError ?? failureMessage("tailscale", undefined));
   return (
     <FlowDialog
       kind="setup"
@@ -195,26 +184,20 @@ export function SetupDialog({
             )
           : undefined
       }
-      fields={remote && <Text>{remote.destination}</Text>}
+      fields={<Text>{localHost.hostName}</Text>}
       panel={
         progress ? (
           <Status>{t(progress)}</Status>
         ) : (
           <>
-            {remote && recheck && (
+            {status && (
               <LingerWarning
-                env={remote}
+                hostName={localHost.hostName}
+                env={status}
                 t={t}
                 onCheck={recheck}
                 busy={reading}
               />
-            )}
-            {remote?.manualInstallDetected && !change && (
-              <Text muted>
-                {t(
-                  "A manual installation was found in another folder. It will run independently and won’t be stopped or overwritten.",
-                )}
-              </Text>
             )}
             <Tabs
               className="min-w-0"
@@ -252,11 +235,7 @@ export function SetupDialog({
                   <>
                     <Text>
                       {t(
-                        remote
-                          ? "Install Tailscale on the server and your smartphone."
-                          : mac
-                            ? "Tailscale was not found. Install Tailscale on both this Mac and your smartphone."
-                            : "Tailscale was not found. Install Tailscale on both this PC and your smartphone.",
+                        "Install Tailscale on the server and your smartphone.",
                       )}
                     </Text>
                     <Button
@@ -290,9 +269,10 @@ export function SetupDialog({
                       </div>
                     ) : null}
                     <ForegroundWarning
+                      hostName={localHost.hostName}
                       serve={tailscale}
                       t={t}
-                      required={!!remote && !change}
+                      required={!change}
                     />
                     {trust}
                     {!rule &&
@@ -302,9 +282,9 @@ export function SetupDialog({
                           <Text>
                             {t(
                               tailscale.httpsAvailable === false
-                                ? "Enable HTTPS Certificates in the DNS settings of the Tailscale admin console, then run this command."
-                                : "Run this command in a terminal, then check again.",
-                            )}
+                                ? "Enable HTTPS Certificates in the DNS settings of the Tailscale admin console, then run this command in a terminal on {hostName}."
+                                : "Run this command in a terminal on {hostName}, then check again.",
+                            ).replace("{hostName}", () => localHost.hostName)}
                           </Text>
                           <Text muted>
                             {t(
@@ -371,10 +351,7 @@ export function SetupDialog({
                 <ReverseProxy
                   scope={proxyScope}
                   port={reading ? undefined : port}
-                  ipv4Addresses={[
-                    ...(remote?.ipv4Addresses ?? []),
-                    ...(tailscale?.ipv4Addresses ?? []),
-                  ]}
+                  ipv4Addresses={[...(tailscale?.ipv4Addresses ?? [])]}
                   onChange={setProxyScope}
                   t={t}
                 />
@@ -389,31 +366,15 @@ export function SetupDialog({
                     setHostKey(checked ? localHost.publicKey : undefined)
                   }
                   label={t(
-                    remote
-                      ? "Add this server’s Host “{name}” to the WebUI (optional)"
-                      : mac
-                        ? "Add this Mac’s Host “{name}” to the WebUI (optional)"
-                        : clientOs === "windows"
-                          ? "Add this Windows PC’s Host “{name}” to the WebUI (optional)"
-                          : "Add this Linux machine’s Host “{name}” to the WebUI (optional)",
+                    "Add this server’s Host “{name}” to the WebUI (optional)",
                   ).replace("{name}", () => localHost.hostName)}
                 />
-                {remote && (
-                  <Text muted>
-                    <LocalHostAccess host={localHost} t={t} />
-                  </Text>
-                )}
+                <Text muted>
+                  <LocalHostAccess host={localHost} t={t} />
+                </Text>
               </div>
             )}
-            {!change && (
-              <Text muted>
-                {localHost && !remote ? (
-                  <LocalHostAccess installing host={localHost} t={t} />
-                ) : (
-                  t(invitationWarning)
-                )}
-              </Text>
-            )}
+            {!change && <Text muted>{t(invitationWarning)}</Text>}
             <ErrorMessage message={error} />
           </>
         )

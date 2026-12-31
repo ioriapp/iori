@@ -1,8 +1,7 @@
-import {
-  clearConnectedHostUpdate,
-  connectedHostsToUpdate,
-  saveConnectedHostUpdate,
-} from "./connected-hosts.ts";
+import { parseReleaseChannels } from "@iori/protocol";
+import { connection } from "../connection.ts";
+import { webUpdates, type WebUpdates } from "../web-session.ts";
+import type { Channels } from "./releases.ts";
 import { useSyncExternalStore } from "react";
 import { native } from "../native.ts";
 
@@ -17,7 +16,9 @@ type State = {
   options?: UpdateOptions;
   available?: Available;
   checking: boolean;
-  updateConnectedHosts: boolean;
+  channels?: Channels;
+  web?: WebUpdates;
+  webHostKeys?: Record<string, string>;
   confirmationAvailable?: boolean;
   phase: "idle" | "downloading" | "ready" | "installing" | "permission";
   latest?: boolean;
@@ -26,7 +27,6 @@ type State = {
     | "verification"
     | "download"
     | "install"
-    | "host-preparation"
     | "cancelled"
     | "appimagelocation";
   progress?: { received: number; total: number };
@@ -34,11 +34,7 @@ type State = {
 let state: State = {
   checking: false,
   phase: "idle",
-  updateConnectedHosts: true,
 };
-export function selectConnectedHostUpdate(selected: boolean) {
-  change({ updateConnectedHosts: selected });
-}
 const listeners = new Set<() => void>();
 function change(next: Partial<State>) {
   state = { ...state, ...next };
@@ -67,6 +63,79 @@ function failure(error: unknown, fallback: State["error"]): State["error"] {
     : fallback;
 }
 
+// Match the server identity when both endpoints expose it. Older Hosts
+// report only the configured public origin in the connection snapshot.
+const queried = new Map<string, string>();
+function identifyWebHosts() {
+  if (!state.web?.webPublicKey) return;
+  const snapshot = connection.getSnapshot();
+  for (const key of snapshot.connectedHosts) {
+    const web = snapshot.observedHosts[key]?.coLocatedWebUi;
+    const id = connection.connectionIdOf(key);
+    if (
+      !id ||
+      !web?.installed ||
+      web.publicUrl?.replace(/\/$/, "") !== location.origin ||
+      queried.get(key) === id
+    )
+      continue;
+    queried.set(key, id);
+    void connection
+      .requestHost(key, "webUi.status", {})
+      .then((result) => {
+        if (
+          result?.ok &&
+          result.result.webPublicKey &&
+          connection.connectionIdOf(key) === id
+        )
+          change({
+            webHostKeys: {
+              ...state.webHostKeys,
+              [id]: result.result.webPublicKey,
+            },
+          });
+      })
+      .catch(() => {
+        /* Use the public origin if the server is unavailable. */
+      });
+  }
+}
+export function acceptWebStatus(web: WebUpdates) {
+  change({ web, channels: web.channels, error: undefined });
+  identifyWebHosts();
+}
+function wantsPrerelease() {
+  const snapshot = connection.getSnapshot();
+  return snapshot.connectedHosts.some(
+    (key) => snapshot.observedHosts[key]?.updateChannel === "prerelease",
+  );
+}
+function refreshUnknownCoLocatedWebUi() {
+  const snapshot = connection.getSnapshot();
+  for (const key of snapshot.connectedHosts) {
+    const host = snapshot.observedHosts[key];
+    if (!host?.coLocatedWebUi?.installed || host.coLocatedWebUi.version)
+      continue;
+    void connection
+      .requestHost(key, "webUi.status", {})
+      .then((result) => {
+        if (!result?.ok) return;
+        const { installed, running, version, publicUrl, controlError } =
+          result.result;
+        connection.updateHostInfo(key, {
+          coLocatedWebUi: {
+            installed,
+            running,
+            version: controlError ? undefined : version,
+            publicUrl,
+          },
+        });
+      })
+      .catch(() => {
+        /* Host or co-located WebUI is still unresponsive. */
+      });
+  }
+}
 export function checkUpdate(explicit = false): Promise<void> {
   // The downloaded Android package remains the active update until the
   // installer permission flow finishes, even if the channel changes.
@@ -78,8 +147,25 @@ export function checkUpdate(explicit = false): Promise<void> {
     ...(explicit ? { error: undefined } : {}),
   });
   const development = receiveDevelopmentVersions;
+  const includePrerelease = wantsPrerelease();
+  let receivedChannels = false;
+  refreshUnknownCoLocatedWebUi();
   checking = (async () => {
     try {
+      if (native.isProductWeb) {
+        const web = await webUpdates.check(includePrerelease);
+        acceptWebStatus(web);
+
+        return;
+      }
+      if (!state.options?.foregroundOnly) {
+        const response = await native.releaseChannels(
+          development || includePrerelease,
+        );
+        change({ channels: parseReleaseChannels(response) });
+        receivedChannels = true;
+      }
+      if (!state.options) return;
       const available = await native.updateCheck(development);
       if (
         development !== receiveDevelopmentVersions ||
@@ -91,20 +177,32 @@ export function checkUpdate(explicit = false): Promise<void> {
         available.version !== state.available?.version &&
         !downloading
       )
-        change({ phase: "idle", updateConnectedHosts: true });
+        change({ phase: "idle" });
       change({
         available: available ?? undefined,
         latest: !available,
         error: undefined,
       });
     } catch (error) {
-      if (explicitCheck && development === receiveDevelopmentVersions)
-        change({ error: failure(error, "source"), latest: false });
+      if (development === receiveDevelopmentVersions)
+        change({
+          error: explicitCheck ? failure(error, "source") : undefined,
+          latest: false,
+          ...(state.phase !== "ready" && !downloading
+            ? { available: undefined }
+            : {}),
+          ...(!receivedChannels ? { channels: undefined } : {}),
+          ...(native.isProductWeb ? { web: undefined } : {}),
+        });
     } finally {
       explicitCheck = false;
       checking = undefined;
       change({ checking: false });
-      if (development !== receiveDevelopmentVersions) void checkUpdate(true);
+      if (
+        development !== receiveDevelopmentVersions ||
+        (!includePrerelease && wantsPrerelease())
+      )
+        void checkUpdate(true);
     }
   })();
   return checking;
@@ -138,11 +236,6 @@ export function downloadUpdate(): Promise<void> {
 }
 export async function installUpdate(resume = false) {
   if (["installing", "downloading"].includes(state.phase)) return;
-  const updateVersion = state.available?.version;
-  const hostKeys =
-    updateVersion && state.updateConnectedHosts
-      ? connectedHostsToUpdate(updateVersion).map((host) => host.publicKey)
-      : [];
   change({ error: undefined });
   if (state.phase !== "ready" && state.phase !== "permission")
     await downloadUpdate();
@@ -153,24 +246,13 @@ export async function installUpdate(resume = false) {
     confirmationAvailable: false,
   });
   try {
-    if (!resume && updateVersion) {
-      try {
-        await saveConnectedHostUpdate(updateVersion, hostKeys);
-      } catch {
-        change({ phase: "ready", error: "host-preparation" });
-        return;
-      }
-    }
     const result = await native.updateInstall(resume);
-    if (result !== "installing" && result !== "permission")
-      await clearConnectedHostUpdate().catch(() => {});
     if (result === "permission") change({ phase: "permission" });
     else if (result === "cancelled")
       change({ phase: "ready", error: "cancelled" });
     else if (result !== "installing")
       change({ phase: "ready", error: "install" });
   } catch (error) {
-    await clearConnectedHostUpdate().catch(() => {});
     change({ phase: "ready", error: failure(error, "install") });
   } finally {
     change({ confirmationAvailable: false });
@@ -200,6 +282,16 @@ export function startUpdateChecks(development = false) {
         progress: undefined,
       });
   }
+  let prerelease = wantsPrerelease();
+  const unsubscribe = connection.subscribe(() => {
+    if (native.isProductWeb) identifyWebHosts();
+    const next = wantsPrerelease();
+    if (next && !prerelease) {
+      prerelease = next;
+      void checkUpdate();
+    }
+    prerelease = next;
+  });
   let disposed = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   let stopForeground: (() => void) | undefined;
@@ -207,8 +299,21 @@ export function startUpdateChecks(development = false) {
   let stopProgress: (() => void) | undefined;
   let foreground = true;
   void (async () => {
+    if (native.isProductWeb) {
+      const current = await webUpdates.status().catch(() => undefined);
+      if (disposed) return;
+      if (current) acceptWebStatus(current);
+      void checkUpdate();
+      timer = setInterval(() => void checkUpdate(), interval);
+      return;
+    }
     const options = await native.updateOptions();
-    if (disposed || !options) return;
+    if (disposed) return;
+    if (!options) {
+      void checkUpdate();
+      timer = setInterval(() => void checkUpdate(), interval);
+      return;
+    }
     change({ options });
     stopProgress = await native.onUpdateProgress((progress) =>
       change({ progress }),
@@ -234,6 +339,7 @@ export function startUpdateChecks(development = false) {
     /* Unsupported development environments have no updater. */
   });
   return () => {
+    unsubscribe();
     disposed = true;
     clearInterval(timer);
     stopForeground?.();

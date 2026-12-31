@@ -159,7 +159,7 @@ const theme = (page: Page) => page.getByRole("combobox", { name: "Theme" });
 const draft = (page: Page) =>
   page.getByRole("textbox", { name: "Type a command…" });
 
-async function revokeCurrentBrowser(page: Page) {
+async function revokeCurrentBrowser(page: Page, guidance = "iori-web invite") {
   await settings(page);
   await page.getByRole("tab", { name: "Browsers", exact: true }).click();
   const revoke = { name: "Revoke registration" };
@@ -173,13 +173,101 @@ async function revokeCurrentBrowser(page: Page) {
     name: "Revoke this browser’s registration?",
   });
   await expect(dialog).toContainText("Desk");
-  await expect(dialog).toContainText("iori-web invite");
+  await expect(dialog).toContainText(guidance);
   await expect(dialog).toContainText(
     "All browsers and Home Screen apps using this registration will disconnect.",
   );
   await dialog.getByRole("button", revoke).click();
   await expect(registration(page)).toBeVisible();
 }
+
+test(
+  "招待リンクをコピーして別のブラウザで登録できる",
+  { tag: ["@desktop", "@phone", "@web-only"] },
+  async ({ app, page, context, browser }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.goto(app.url);
+    await expect(
+      page.getByText(/This will register this browser/),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Copy link" }).click();
+    await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+    const pasted = page.getByLabel("Device name");
+    await pasted.press("Control+v");
+    await expect(pasted).toHaveValue(app.url);
+    const other = await browser.newContext({ locale: "en-US" });
+    try {
+      const second = await other.newPage();
+      await register(second, await pasted.inputValue(), "Tablet");
+      await expect(second.getByLabel("Host invitation code")).toBeVisible();
+    } finally {
+      await other.close();
+    }
+  },
+);
+
+test(
+  "クリップボードが使えない場合はアドレス欄から招待リンクをコピーする方法を案内する",
+  { tag: ["@desktop", "@phone", "@web-only"] },
+  async ({ app, page }) => {
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, "clipboard", { value: undefined }),
+    );
+    await page.goto(app.url);
+    await page.getByRole("button", { name: "Copy link" }).click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "Could not copy. Copy the full URL from the address bar and open it in the browser you want to use.",
+    );
+    await expect(page).toHaveURL(app.url);
+  },
+);
+
+test(
+  "登録済みのモバイルで招待リンクを開くとワークスペースの復元後も履歴に招待を残さない",
+  { tag: ["@phone", "@web-only"] },
+  async ({ app, page, context }) => {
+    await registerHost(page, app);
+    await openPath(page, app.folder, app.hostKey, true);
+    // Change the query so the browser loads a new document in the same tab.
+    const link = new URL(app.url);
+    link.search = "?view=main";
+    await page.goto(link.href);
+    await expect(
+      page.getByText(/This browser is already registered/),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Back to list" }),
+    ).toBeVisible();
+    // Back would trigger hashchange and remove the invitation a second time.
+    const session = await context.newCDPSession(page);
+    const { entries } = await session.send("Page.getNavigationHistory");
+    expect(entries.some(({ url }) => url.includes("#invite="))).toBe(false);
+  },
+);
+
+test(
+  "登録応答のCookieが届かなければ設定の確認と再招待を案内する",
+  { tag: ["@desktop", "@phone", "@web-only"] },
+  async ({ app, page, request }) => {
+    await page.route("**/api/invites/accept", async (route) => {
+      // Keep the server's Set-Cookie in a separate request context.
+      const response = await request.fetch(route.request());
+      await route.fulfill({
+        status: response.status(),
+        json: await response.json(),
+      });
+    });
+    await page.goto(app.url);
+    await page.getByLabel("Device name").fill("Laptop");
+    await page.getByRole("button", { name: "Register", exact: true }).click();
+    await expect(page.getByRole("alert")).toContainText(
+      "This browser could not stay signed in. Check your cookie and reverse proxy settings, then try again with a new invitation.",
+    );
+    await expect(page).toHaveURL(new URL("/", app.url).href);
+    await expect(page.getByLabel("Invitation", { exact: true })).toBeEditable();
+    await expect(page.getByLabel("Device name")).toHaveValue("Laptop");
+  },
+);
 
 test(
   "招待リンクから登録中に通信が切れても、コードを再入力せずに登録し直せる",
@@ -194,6 +282,7 @@ test(
     const submit = page.getByRole("button", { name: "Register", exact: true });
     await submit.click();
     await expect(page.getByText(/Could not connect to iori-web/)).toBeVisible();
+    await expect(page).toHaveURL(app.url);
     await expect(
       page.getByText(new URL(app.url).origin, { exact: true }),
     ).toBeVisible();
@@ -202,7 +291,11 @@ test(
       page.getByRole("button", { name: "Scan QR code" }),
     ).toHaveCount(0);
     await expect(device).toHaveValue("Laptop");
+    await page.route("**/api/session", (route) => route.abort(), { times: 1 });
     await submit.click();
+    await expect(page.getByText(/Could not connect to iori-web/)).toBeVisible();
+    await expect(page).toHaveURL(new URL("/", app.url).href);
+    await page.getByRole("button", { name: "Retry" }).click();
     await expect(page.getByLabel("Host invitation code")).toBeVisible();
   },
 );
@@ -235,9 +328,13 @@ test(
     await expect(
       page.getByText(/In a registered browser, choose Settings/),
     ).toBeVisible();
-    await page.goto(url.origin + "/#invite=expired");
-    await expect(page).toHaveURL(url.origin + "/");
+    const expired = url.origin + "/#invite=expired";
+    await page.goto(expired);
     await expect(page.getByText(url.origin, { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(expired);
+    await page.reload();
+    await expect(page.getByText(url.origin, { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(expired);
     await expect(field).toHaveCount(0);
     const scan = page.getByRole("button", { name: "Scan QR code" });
     await expect(scan).toHaveCount(0);
@@ -250,6 +347,7 @@ test(
     await expect(
       page.getByText(/This invitation cannot be used/),
     ).toBeVisible();
+    await expect(page).toHaveURL(url.origin + "/");
     await expect(name).toHaveValue("Laptop");
     await expect(scan).toBeVisible();
     const other = "https://other.example/#invite=" + code;
@@ -428,6 +526,47 @@ test(
     await revokeCurrentBrowser(page);
     await page.reload();
     await expect(registration(page)).toBeVisible();
+  },
+);
+
+test(
+  "登録解除後に新しい招待で再登録するとログイン状態を確認してから再読み込みして復帰する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ app, page, browser }) => {
+    await registerHost(page, app);
+    await settings(page);
+    await page.getByRole("tab", { name: "Browsers", exact: true }).click();
+    const invite = page.getByRole("button", { name: "Invite a new browser" });
+    const link = page.getByLabel("Invitation link", { exact: true });
+    await invite.click();
+    const first = await link.inputValue();
+    const context = await browser.newContext({ locale: "en-US" });
+    try {
+      const second = await context.newPage();
+      await register(second, first, "Desk");
+      await revokeCurrentBrowser(second, "register it with a new invitation");
+      await invite.click();
+      await expect(link).not.toHaveValue(first);
+      await second
+        .getByLabel("Invitation", { exact: true })
+        .fill(await link.inputValue());
+      await second.getByLabel("Device name").fill("Tablet");
+      const events: string[] = [];
+      second.on("response", (response) => {
+        if (response.request().isNavigationRequest()) events.push("reload");
+        if (new URL(response.url()).pathname === "/api/session")
+          events.push("session");
+      });
+      await second
+        .getByRole("button", { name: "Register", exact: true })
+        .click();
+      await expect(
+        second.getByRole("button", { name: "Add folder", exact: true }),
+      ).toBeVisible();
+      expect(events.slice(0, 2)).toEqual(["session", "reload"]);
+    } finally {
+      await context.close();
+    }
   },
 );
 

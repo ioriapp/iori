@@ -1,6 +1,9 @@
 import * as v from "valibot";
 import {
   identifier,
+  integer,
+  schema,
+  httpUrl,
   decoded,
   method,
   emptyParams,
@@ -28,7 +31,13 @@ export interface MaintenanceTarget {
   command?: string;
   generation?: string;
 }
+const webUiPlan = v.object({
+  version: v.optional(decoded(releaseVersion)),
+  targetVersion: v.optional(decoded(releaseVersion)),
+  running: v.optional(v.boolean()),
+});
 export interface MaintenancePlan {
+  coLocatedWebUi?: v.InferOutput<typeof webUiPlan>;
   version?: string;
   canContinue: boolean;
   hasOpenTerminals: boolean;
@@ -44,6 +53,8 @@ export interface MaintenanceStatus {
   stage?: string;
   osError?: string;
   restored?: boolean;
+  webUiError?: string;
+  webUiRestored?: boolean;
   received?: number;
   total?: number;
   plan?: MaintenancePlan;
@@ -94,6 +105,42 @@ export function releaseVersion(value: unknown): string {
   return version;
 }
 
+export const updateChannel = v.picklist(["stable", "prerelease"]);
+export type UpdateChannel = v.InferOutput<typeof updateChannel>;
+
+const channelRelease = v.strictObject({
+  version: decoded(releaseVersion),
+  notesUrl: v.optional(httpUrl),
+  manifestSha256: v.optional(v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/iu))),
+  dockerVersion: v.optional(decoded(releaseVersion)),
+});
+const releaseChannels = v.strictObject({
+  schemaVersion: v.literal(1),
+  generation: integer(0),
+  publishedAt: v.pipe(
+    v.string(),
+    v.isoTimestamp(),
+    v.check(
+      (time) =>
+        time[10] === "T" &&
+        Number.isFinite(Date.parse(time)) &&
+        new Date(time.slice(0, 10)).toISOString().slice(0, 10) ===
+          time.slice(0, 10),
+    ),
+  ),
+  stable: channelRelease,
+  prerelease: v.optional(channelRelease),
+  minClientVersion: v.optional(decoded(releaseVersion)),
+  minHostVersion: v.optional(decoded(releaseVersion)),
+});
+export type ReleaseChannelsManifest = v.InferOutput<typeof releaseChannels>;
+export const parseReleaseChannels = schema(releaseChannels).parse;
+
+const channelSetting = v.strictObject({ channel: updateChannel });
+const update = {
+  version: decoded(releaseVersion),
+  includeCoLocatedWebUi: v.optional(v.boolean()),
+};
 const confirmation = {
   canContinue: v.boolean(),
   targets: v.array(identifier),
@@ -108,10 +155,10 @@ const confirmation = {
 };
 
 export const maintenanceMethods = {
-  "host.update.prepare": method(
-    v.object({ version: decoded(releaseVersion) }),
-    { parse: parseMaintenancePlan },
-  ),
+  "host.update.channel.set": method(channelSetting, schema(channelSetting)),
+  "host.update.prepare": method(v.object(update), {
+    parse: parseMaintenancePlan,
+  }),
   "host.restart.prepare": method(emptyParams, { parse: parseMaintenancePlan }),
   "host.uninstall.prepare": method(emptyParams, {
     parse: parseMaintenancePlan,
@@ -120,10 +167,9 @@ export const maintenanceMethods = {
     v.object({ ...confirmation, deleteData: v.boolean() }),
     { parse: parseMaintenanceStatus },
   ),
-  "host.update": method(
-    v.object({ ...confirmation, version: decoded(releaseVersion) }),
-    { parse: parseMaintenanceStatus },
-  ),
+  "host.update": method(v.object({ ...confirmation, ...update }), {
+    parse: parseMaintenanceStatus,
+  }),
   "host.restart": method(v.object({ ...confirmation }), {
     parse: parseMaintenanceStatus,
   }),
@@ -155,6 +201,11 @@ export function parseMaintenancePlan(value: unknown): MaintenancePlan {
       "Expected maintenance targets",
     );
   return {
+    ...(input.coLocatedWebUi === undefined
+      ? {}
+      : {
+          coLocatedWebUi: schema(webUiPlan).parse(input.coLocatedWebUi),
+        }),
     canContinue: boolean(input.canContinue),
     hasOpenTerminals: boolean(input.hasOpenTerminals),
     targets: input.targets.map((value) => {
@@ -267,6 +318,10 @@ export function parseMaintenanceStatus(value: unknown): MaintenanceStatus {
   if (input.stage !== undefined) result.stage = string(input.stage);
   if (input.osError !== undefined) result.osError = string(input.osError);
   if (input.restored !== undefined) result.restored = boolean(input.restored);
+  if (input.webUiError !== undefined)
+    result.webUiError = string(input.webUiError);
+  if (input.webUiRestored !== undefined)
+    result.webUiRestored = boolean(input.webUiRestored);
   if (input.plan !== undefined) result.plan = parseMaintenancePlan(input.plan);
   for (const key of ["received", "total"] as const) {
     if (input[key] === undefined) continue;

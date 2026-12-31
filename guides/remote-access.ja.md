@@ -8,8 +8,8 @@ AndroidやiPhoneでは[セルフホスト WebUI](self-hosted-webui.ja.md)を使�
 
 1. WebUIを動かすPCまたはサーバーとスマートフォンに[Tailscale](https://tailscale.com/download)をインストールし、同じネットワーク（tailnet）に接続します。
 2. Windows・Linux・macOSのPCアプリで「設定」→「モバイルとWebUI」を開き、[インストール先を選びます](self-hosted-webui.ja.md#インストール先を選ぶ)。
-   - **ノートPCを閉じたあとも使う場合**は、「リモートLinuxサーバー（SSH）」で常時起動のLinux x64サーバーを指定します。[Hostもそのサーバーに用意](getting-started.ja.md#pc-アプリから-ssh-でインストールする)しておけば、スマートフォンから直接作業を続けられます。
-   - **手元のPCを起動したまま使う場合**は、「この PC」（macOSでは「この Mac」）を選びます。PCアプリを閉じてもWebUIは動作しますが、PCのスリープ中や電源オフの間は接続できません。
+   - **ノートPCを閉じたあとも使う場合**は、先に[常時起動のサーバーにHostをインストール](getting-started.ja.md#pc-アプリから-ssh-でインストールする)し、そのHostを選びます。
+   - **手元のPCを起動したまま使う場合**は、そのPCのHostを選びます。PCアプリを閉じてもWebUIは動作しますが、PCのスリープ中や電源オフの間は接続できません。
 
    「Tailscale Serve（おすすめ）」を選び、WebUIを動かすマシンで[常時転送](self-hosted-webui.ja.md#1-tailscale-serve-で-https-を設定する)を設定します。必要なら同じマシンのHostを追加する項目にチェックを入れ、「インストールして招待」を選びます。
 

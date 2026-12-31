@@ -1,3 +1,6 @@
+import { WebUiManager, type WebUiOptions } from "./webui/manager.ts";
+import { webPaths } from "./webui/service.ts";
+import { ReleaseSource } from "./maintenance/release.ts";
 import { BrowserPreviewManager } from "./browser-preview/session-manager.ts";
 import { PushNotifications } from "./push-notifications.ts";
 import {
@@ -95,6 +98,7 @@ export async function startHost(
   addon: NativeAddon = loadNativeAddon(),
   service?: MaintenanceService,
   bundle?: string,
+  webOptions?: WebUiOptions,
 ): Promise<HostRuntime> {
   const specifiedPort = portFromEnvironment();
   const storage = await openHostStorage(addon);
@@ -217,6 +221,16 @@ export async function startHost(
     publish: (status) =>
       events.publish({ type: "browserPreview.changed", status }),
   });
+  const webUi = new WebUiManager(
+    webOptions ?? {
+      paths: webPaths(storage.root),
+      source: new ReleaseSource(
+        service?.bundle ?? bundle ?? join(import.meta.dirname, "../../.."),
+      ),
+    },
+    store,
+    identity,
+  );
   const maintenance = new MaintenanceManager(
     storage.root,
     version,
@@ -282,11 +296,17 @@ export async function startHost(
         await transaction.run(() => removeCliHooks(shell, storage.root));
       },
     },
+    webUi,
   );
-  async function hostInfo() {
+  async function hostInfo(local = false) {
     await maintenance.waitReady();
     return {
       ...store.hostInfo(identity, currentAddresses()),
+      // The local manage-json status probe itself requests host.info.
+      coLocatedWebUi: local
+        ? undefined
+        : await webUi.summary().catch(() => undefined),
+      updateChannel: store.updateChannel(),
       connectionScope,
       relay,
       version,
@@ -558,7 +578,10 @@ export async function startHost(
         params: fields.params,
       });
       if (request.kind === "request" && request.method === "host.info") {
-        await writeSocketFrame(socket, { ok: true, result: await hostInfo() });
+        await writeSocketFrame(socket, {
+          ok: true,
+          result: await hostInfo(true),
+        });
         socket.end();
         return;
       }
@@ -649,6 +672,7 @@ export async function startHost(
       return automationManager!;
     },
     maintenance,
+    webUi,
     fileUploads,
     fileZips,
     forge,

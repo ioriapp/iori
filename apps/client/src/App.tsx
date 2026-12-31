@@ -7,7 +7,6 @@ import {
 import { ExternalEditorDialog } from "./external-editor/ExternalEditorDialog.tsx";
 import { UsagePreferences } from "./usage/preferences.tsx";
 import { ClientInitialization } from "./ClientInitialization.tsx";
-import { ConnectedHostUpdates } from "./updates/ConnectedHostUpdates.tsx";
 import { MaintenanceClisContext } from "./updates/HostMaintenanceDetails.tsx";
 import type { CliSummary, UsageWindowSelection } from "@iori/protocol";
 import { NoticeStack } from "./components/flow/Toast.tsx";
@@ -27,12 +26,9 @@ import {
   HostSetupDialog,
   HostSetupChoices,
 } from "./host-setup/HostSetupDialog.tsx";
-import {
-  hostNeedsUpdate,
-  startHostMaintenance,
-} from "./updates/host-controller.ts";
-import { startUpdateChecks, useClientUpdate } from "./updates/controller.ts";
-import { UpdateMark } from "./updates/UpdateSettings.tsx";
+import { startHostMaintenance } from "./updates/host-controller.ts";
+import { startUpdateChecks } from "./updates/controller.ts";
+import { SettingsUpdateMark } from "./updates/UpdateSettings.tsx";
 import {
   Fragment,
   useCallback,
@@ -423,7 +419,7 @@ function AppContent({
   const [inputError, setInputError] = useState<string>();
   useEffect(startHostMaintenance, []);
   useEffect(startUninstallFlows, []);
-  const clientUpdate = useClientUpdate();
+
   const [mobileList, setMobileList] = useState<MobileListNavigation>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const notification = useSyncExternalStore(
@@ -502,9 +498,9 @@ function AppContent({
   );
   const nativePreferencesLoaded = preferencesLoaded && !native.isProductWeb;
   useEffect(() => {
-    if (nativePreferencesLoaded)
+    if (preferencesLoaded)
       return startUpdateChecks(preferences.receiveDevelopmentVersions ?? false);
-  }, [nativePreferencesLoaded, preferences.receiveDevelopmentVersions]);
+  }, [preferencesLoaded, preferences.receiveDevelopmentVersions]);
   const accessoryLayout = useMemo(
     () => normalizeTerminalAccessoryLayout(preferences.keyboard),
     [preferences.keyboard],
@@ -1872,12 +1868,7 @@ function AppContent({
             if (hostKey && repositoryPath) {
               onSettings(section ?? "commands", hostKey, repositoryPath);
             } else if (hostKey) {
-              onSettings(
-                hostNeedsUpdate(state.observedHosts[hostKey])
-                  ? "version"
-                  : "connection",
-                hostKey,
-              );
+              onSettings("connection", hostKey);
             } else onSettings();
           }}
           language={language}
@@ -2020,14 +2011,7 @@ function AppContent({
         >
           <span className="relative inline-flex">
             <SettingsIcon aria-hidden="true" />
-            <UpdateMark
-              corner
-              t={t}
-              available={
-                Boolean(clientUpdate.available) ||
-                Object.values(state.observedHosts).some(hostNeedsUpdate)
-              }
-            />
+            <SettingsUpdateMark t={t} />
           </span>
         </Button>
       )}
@@ -2114,16 +2098,6 @@ function AppContent({
           }
         />
       )}
-      <ConnectedHostUpdates
-        t={t}
-        onOpenTerminal={(hostKey, terminalId) => {
-          const show = () =>
-            setTerminalToOpen({ hostKey, terminalId, nonce: Date.now() });
-          if (settingsOpenRef.current && settingsCloseRef.current)
-            settingsCloseRef.current(show);
-          else show();
-        }}
-      />
       <ExternalEditorDialog t={t} onDefaultEditorChange={saveDefault} />
       <SettingsDialog
         key={settingsRequest}

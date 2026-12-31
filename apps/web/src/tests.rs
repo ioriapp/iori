@@ -1,5 +1,6 @@
 mod browser_management;
 mod push;
+mod updates;
 
 use super::{
     auth::{self, Auth},

@@ -4,6 +4,8 @@ import {
   currentWebBrowserId,
   getWebSession,
   listWebBrowsers,
+  readWebInvitation,
+  removeWebInvitation,
   watchWebInvitations,
   webInvitationCode,
 } from "./web-session.ts";
@@ -35,7 +37,7 @@ test("ブラウザの招待は同じ接続先のリンクとコードを受け�
   );
 });
 
-test("登録済みのタブから招待コードだけを取り除き、登録とほかの URL 情報を保つ", async (t) => {
+function setupInvitationTab() {
   const url = new URL("https://web.example/?view=main");
   Object.assign(globalThis, {
     window: new EventTarget(),
@@ -46,11 +48,27 @@ test("登録済みのタブから招待コードだけを取り除き、登録�
       },
     },
   });
+  return url;
+}
+
+test("未登録のタブでは招待コードを読み取っても URL に残し、使用後は招待だけを取り除く", () => {
+  const url = setupInvitationTab();
+  url.hash = "#invite=a-B_c&lang=ja";
+  const stop = watchWebInvitations(false);
+  assert.equal(readWebInvitation(), "a-B_c");
+  assert.equal(url.href, "https://web.example/?view=main#invite=a-B_c&lang=ja");
+  removeWebInvitation();
+  assert.equal(url.href, "https://web.example/?view=main#lang=ja");
+  stop();
+});
+
+test("登録済みのタブから招待コードだけを取り除き、登録とほかの URL 情報を保つ", async (t) => {
+  const url = setupInvitationTab();
   t.mock.method(globalThis, "fetch", async () =>
     Response.json({ authenticated: true, browserId: "original" }),
   );
   await getWebSession();
-  const stop = watchWebInvitations();
+  const stop = watchWebInvitations(true);
   url.hash = "#invite=a-B_c&lang=ja";
   window.dispatchEvent(new Event("hashchange"));
   assert.equal(url.href, "https://web.example/?view=main#lang=ja");

@@ -231,6 +231,7 @@ export function SettingsChapter({
 export function SettingsSection({
   status,
   bodyClassName,
+  framed = false,
   belowTabs = false,
   flush = false,
   title,
@@ -245,6 +246,7 @@ export function SettingsSection({
   title?: ReactNode;
   status?: ReactNode;
   bodyClassName?: string;
+  framed?: boolean;
   belowTabs?: boolean;
   flush?: boolean;
   actions?: ReactNode;
@@ -288,7 +290,8 @@ export function SettingsSection({
       )}
       <div
         className={cn(
-          "section-body flex min-w-0 flex-col divide-y divide-border-subtle border-t border-border",
+          "section-body flex min-w-0 flex-col divide-y divide-border-subtle border-border",
+          framed ? "rounded-md border" : "border-t",
           !flush &&
             "[&>*]:m-0 [&>*]:min-w-0 [&>*:not([data-slot=collapsible]):not(.section-rows):not([data-section-flush])]:py-3",
           "[&_.section-rows]:divide-y [&_.section-rows]:divide-border-subtle [&_.section-rows]:py-0 [&_.section-rows>*]:py-3",

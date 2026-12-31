@@ -38,14 +38,14 @@ Terminalのデーモン（Host本体と別のNodeプロセス）
   └ ioriコマンドの受け口（Host本体へ渡す）
 ```
 
-| 部分     | 採用                                                                                                                                                                                                                               |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Host     | Node.js LTS・TypeScript。node-ptyを直接使える。ClientにNodeを要求しない                                                                                                                                                            |
-| Client   | Tauri 2・React。PCアプリとWebUIで同じ画面を使う。Tailwind CSS v4とshadcn/uiのフラット・ヘアラインUIで構成する                                                                                                                      |
-| WebUI    | 別途導入の独立ブリッジ（`iori-web`、単体実行ファイル／Docker）。`crates/iori-client-core`でTauri ClientとRust通信コアを共有し、Hostとは通常の`iroh`クライアントとして接続する（[セルフホスト WebUI](design/self-hosted-webui.md)） |
-| 通信     | iroh。HostもClientもRustの`iroh`を使い、Hostは自前の小さいNode addonで呼ぶ                                                                                                                                                         |
-| 保存     | HostとClientはSQLiteを使う。Clientで暗号化する値は[保存](#保存)を参照                                                                                                                                                              |
-| Terminal | 別のデーモンのnode-ptyとheadlessのterminal emulator、Clientのxterm.js                                                                                                                                                              |
+| 部分     | 採用                                                                                                                                                                                                                                                           |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Host     | Node.js LTS・TypeScript。node-ptyを直接使える。ClientにNodeを要求しない                                                                                                                                                                                        |
+| Client   | Tauri 2・React。PCアプリとWebUIで同じ画面を使う。Tailwind CSS v4とshadcn/uiのフラット・ヘアラインUIで構成する                                                                                                                                                  |
+| WebUI    | Hostが直接管理する同居サービス、または外部で管理する単体実行ファイル／Docker（`iori-web`）。`crates/iori-client-core`でTauri ClientとRust通信コアを共有し、Hostとは通常の`iroh`クライアントとして接続する（[セルフホスト WebUI](design/self-hosted-webui.md)） |
+| 通信     | iroh。HostもClientもRustの`iroh`を使い、Hostは自前の小さいNode addonで呼ぶ                                                                                                                                                                                     |
+| 保存     | HostとClientはSQLiteを使う。Clientで暗号化する値は[保存](#保存)を参照                                                                                                                                                                                          |
+| Terminal | 別のデーモンのnode-ptyとheadlessのterminal emulator、Clientのxterm.js                                                                                                                                                                                          |
 
 モバイルはセルフホストWebUIに統一する。本書のAndroidアプリ固有の記述は、将来のストア公開に備えて保持するソースに適用する。APKは配布しない。
 
@@ -67,11 +67,11 @@ Hostは応答を通知用の一時状態にだけ持ち、会話の保存はCLI�
 
 Clientの自己更新はHostとの通信から独立する。Reactは確認・取得・導入の小さなnativeのAPIと取得の進捗を使う。Windows・Linux・macOSではTauri公式updaterが取得と署名検証を行い、WindowsのNSISインストーラー、LinuxのAppImage、macOSの `iori.app` を使って更新する。macOSの更新用アーカイブは `darwin-aarch64` の `iori-macos-arm64.app.tar.gz` で、更新後にClientを再起動する。Linuxのdebは確認済みのbytesだけを本人限定の一時フォルダーへ置き、nativeが `pkexec dpkg -i` を1回実行し、成否に関わらず一時ファイルを回収する。取得先の正本は `release-source.txt` とし、buildに固定したHTTPSだけを許可する。WebUIは `iori-web` の更新で配信内容を切り替える。
 
-Windows・Linux（x64）とmacOS（Apple Silicon）のPCアプリでは、Tauriの `web_setup` が導入先に合うClientと同じバージョンの `iori-web` を取得し、配布物の署名と整合性を検証して、手動導入とは別のフォルダーで管理する。ローカルの管理通信は導入先マシン内に限定する。Linuxでは `systemd --user` で常駐させ、ログアウト後も動作するようにlingerの状態を確認する。アンインストール時にはlingerを変更しない。
+PCアプリは登録済みのHostに認証済みの `webUi.*` 要求を送る。Hostは自分と同じマシンの本人のサービスだけを管理する。`host.info` で導入・稼働状態とバージョン、URLを知らせ、詳細は `webUi.status` で返す。Linuxでは `systemd --user` のlingerを確認し、アンインストール時には変更しない。SSHによるHostの導入とWebUIの管理は分離する。
 
-[リモートLinuxサーバーのWebUI](design/self-hosted-webui.md#リモートlinuxサーバーssh)はx64を対象とする。PC側の管理一覧にはSSHの接続先やWebUIのURL、前回の確認日時などの公開情報だけを保存する。設定の表示では通信せず、ユーザーがサーバーを操作するときだけ既存のOpenSSH経由で接続する。SSH接続を閉じたあとも、ブラウザはHTTPSでサーバーに直接接続できる。
+Hostは署名を検証した `iori-web` とマシン内だけで管理通信を行う。WebUIを同居Hostに登録するときは公開鍵を照合し、Hostの招待や `relay.token`、管理用トークンをマシンの外やログへ出さない。ブラウザ用の招待は発行を要求したデバイスで一時的に表示する。ブラウザの認証はWebUIが担い、HostはWebUIを通常の登録デバイスとして扱う。
 
-サーバーでは署名検証済みの `iori-web manage-json` がローカル管理通信と、同じマシンの `iori-host` の照合・登録に必要な処理だけを担う。Node.jsに依存しない。Hostの招待や `relay.token` はサーバー内で扱い、SSHの応答やログに含めない。画面に表示するブラウザ用の招待はPCの管理一覧に保存しない。
+サービスとして管理するWebUIでは、Hostのローカル管理とWebUIの認証済み更新APIから[同じ自己更新処理](design/self-hosted-webui.md#webuiの更新)を呼び出す。Dockerやサービス管理外の単体実行ファイルは外部で管理し、Hostも更新APIも置き換えない。
 
 WebUIのURLの照合はHTTPSでリダイレクトを追わず、起動ごとのIDを比較する。Tailscaleの状態と転送設定は読み取り専用で、一時転送と常時転送を区別し、リモートの新規導入でServeを使う場合は常時転送を必須とする。Funnel公開の検出時は導入・招待を拒否する。`iori-web` 自身も認証前に `Tailscale-Funnel-Request` を含む要求を拒否する。手動指定のHTTPS URLを含むCookie共有の確認は[WebUIへのアクセス方法](design/self-hosted-webui.md#webuiへのアクセス方法)に従う。
 
@@ -297,9 +297,13 @@ macOS Hostは `~/.local/lib/iori-host` に本体を配置し、`~/Library/Launch
 
 配布物はRelease情報にバージョンと各配布物のSHA-256を載せ、Ed25519で署名する。公開鍵の正本は [release-public-key.txt](../release-public-key.txt) で、秘密鍵はリポジトリに入れない。Release情報の署名鍵、Tauri updaterの署名鍵、保管中のAPKの署名鍵、Windowsのコード署名、通信の鍵は別の鍵として扱う。
 
-Host一覧からの一括更新とClient更新後の連続更新は、Clientが対象のHostごとに確認・進行・結果を管理する。設定での選択は作業画面の選択から分離し、停止の確認待ちや失敗はほかのHostの更新に影響させない。
+各リリースの `release.json`・`release.json.sig`・`updater.json` とは別に、公開時に `channels.json` とそのバイト列に対する `channels.json.sig` を添付する。Release情報と同じEd25519鍵を使う。公開処理は署名済みのRelease情報からバージョンとSHA-256を確かめ、安定バージョンへの昇格時には対象と最新の公開リリースの一覧を同じ世代に更新する。
 
-Hostの更新と再起動は、登録済みClientから通常の認証済み要求で受け付ける。Hostは接続時に現在のバージョン・起動ごとの識別子・Terminalデーモンの継続可否を伝える。配布物の場所はserviceの有無とは独立して受け取り、バージョンの取得に使う。Linuxのservice名は自身のcgroupから得て、得られない時も通常のHostとして起動する。更新先はClient自身のバージョンで、Hostが配布物に固定したHTTPS配布元の同じtagを取得する。署名済みRelease情報のバージョン・デーモンのprotocol・配布物の大きさとSHA-256を確かめ、公開鍵と更新処理をHostの配布物に含める。
+- 安定チャネルでは `release-source.txt` の配布元の `latest/download/`、開発チャネルではGitHub APIで探した最新の公開リリースから一覧と署名を取得する。公開リリースは下書きを除きバージョン順で選ぶ。APIの応答だけで更新先を決めない。
+- 署名を検証した上で、`schemaVersion: 1`、単調増加する整数の `generation`、公開日時 `publishedAt`、安定の `stable` と任意の開発の `prerelease` を読む。既に確認した世代より古い一覧で更新先を上書きしない。各項目は `version` と任意の `notesUrl`、`manifestSha256`、`dockerVersion` を持つ。SHA-256があれば対象の `release.json` と照合する。互換性のために必要な場合だけ `minClientVersion`・`minHostVersion` を使って順序や警告を決める。
+- PCアプリはこのデバイス、Hostは各Hostにチャネルを保存する。`host.update.channel.set` で変更し、`host.info` の `updateChannel` がなければ安定として扱う。同居WebUIはHostと共有する。操作元は[一括更新](design/host-update.md#すべて更新)の前に停止対象をまとめ、各Hostで確認した範囲だけを許可する。`host.update.prepare` と `host.update` の `includeCoLocatedWebUi` は省略時にはHostだけを対象とする。計画の `coLocatedWebUi` に現在と更新先のバージョン、稼働状態を含める。
+
+Hostの更新と再起動は、登録済みClientから通常の認証済み要求で受け付ける。Hostは接続時に現在のバージョン・起動ごとの識別子・Terminalデーモンの継続可否を伝える。配布物の場所はserviceの有無とは独立して受け取り、バージョンの取得に使う。Linuxのservice名は自身のcgroupから得て、得られない時も通常のHostとして起動する。Hostは自身のチャネルの署名済み一覧で指定の更新先を確かめ、配布物に固定したHTTPS配布元からそのtagのファイルを取得する。署名済みRelease情報のバージョン・デーモンのprotocol・配布物の大きさとSHA-256を確かめ、公開鍵と更新処理をHostの配布物に含める。
 
 更新処理は導入先の隣に作る専用フォルダーへruntimeと一緒に置き、Hostの外で実行する。Windowsでは置換対象のフォルダーを作業ディレクトリとして保持しないよう、bootstrapとworkerの両方を専用フォルダーで起動する。手動インストーラーも置換中は専用フォルダーへ移る。Windowsのフォルダー移動は、使用中の一時的な拒否をgraceful-fsの慣例（最大60秒、間隔は10msずつ増やして最大100ms）で再試行し、復元と手動導入でも同じ処理を使う。Host停止後に前のフォルダーとSQLite一式を控え、新しいHostのreadyを成功とする。ready前の終了では両方を戻して起動する。ready後の結果保存の失敗では、起動したHostを戻さない。停止済み・対象が無い時の停止は成功とし、Windowsの停止は更新と手動導入で同じ処理を使う。復元は停止・フォルダー・保存データ・起動をそれぞれ試み、一段の失敗で残りを飛ばさず、最初の失敗を結果へ残す。ただし停止を確かめられない時のSQLite上書きだけは、動作中のデータを壊さないため行わない。今回の控えは次の更新まで保持し、次の取得を始める時に前回の作業フォルダーごと回収する。回収できないフォルダーは記録して次回に再試行し、今回の更新を進める。Linuxではsystemdのnotifyを使い、更新中だけ自動再起動を解除し、更新処理が終了した時にも元へ戻す。WindowsのZIP展開はOSの.NETを使い、launcherのreadyと終了の通知を待つ。再起動はLinuxのsystemd、macOSのlaunchd、Windowsのlauncherが担当し、継続できるTerminalデーモンを止めない。Hostのバージョン・起動IDはready後に返す。操作IDごとの進行・結果はHostの保存先へ置き、再接続後に取得する。動作中のHostはLinuxの更新unit、Windowsの更新用の子の終了を検知し、結果が無ければ失敗を記録して次の明示操作を受け付ける。Clientは新しい起動IDの成功を古い起動からの応答で上書きしない。残った進行記録だけを理由に次の明示操作を拒否しない。
 

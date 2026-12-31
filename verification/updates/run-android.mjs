@@ -95,7 +95,7 @@ try {
   result.stage = "check for update";
   distribution.publish();
   const action = (name) => `[data-iori-action="${name}"]`;
-  await openSettingsSection(client.screen, "general");
+  await openSettingsSection(client.screen, "updates");
   await client.screen.click(action("update-check"));
   await client.screen.wait('[data-iori-state="update-version"]');
   assert.equal(

@@ -7,6 +7,7 @@ mod push;
 mod socket;
 mod storage;
 mod transfer;
+mod updates;
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {

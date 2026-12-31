@@ -34,7 +34,9 @@ import { forgeIssueMethods } from "./forge-issues.ts";
 import { maintenanceMethods } from "./maintenance.ts";
 import { snippetMethods } from "./snippets.ts";
 import { teamMethods } from "./team-methods.ts";
+import { webUiMethods } from "./webui.ts";
 const methods = {
+  ...webUiMethods,
   ...coreMethods,
   ...automationMethods,
   ...browserPreviewMethods,

@@ -62,6 +62,15 @@ export async function openSettingsSection(screen, section) {
   }
   const back = '[data-iori-action="settings-back"]';
   if (await screen.visible(back)) await screen.click(back);
+  if (section === "updates") {
+    const updatesTab = settingsTab("updates");
+    if (await screen.visible(updatesTab)) {
+      if ((await screen.attribute(updatesTab, "aria-selected")) === "false")
+        await screen.click(updatesTab);
+      return;
+    }
+    section = "general";
+  }
   const device = ["general", "display", "keyboard", "notifications"].includes(
     section,
   );

@@ -64,7 +64,9 @@ test(
       mobileList(page).getByText(`Checking ${basename(app.folder)}`),
     ).toBeVisible();
     await app.faults.clear();
-    const files = page.getByRole("button", { name: "Files", exact: true });
+    const files = page
+      .getByRole("navigation", { name: "Workspace" })
+      .getByRole("button", { name: "Files", exact: true });
     await files.tap();
     await expect(page.getByRole("tree", { name: "Files" })).toBeVisible();
     await page.getByRole("button", { name: "Back to list", exact: true }).tap();

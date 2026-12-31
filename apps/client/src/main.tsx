@@ -9,12 +9,10 @@ import { FileTransferDialogs } from "./files/FileUploads.tsx";
 import { PopoutHistoryApp } from "./teams/history/PopoutHistoryApp.tsx";
 import { PopoutFilesApp } from "./PopoutFilesApp.tsx";
 import { native } from "./native.ts";
-import { readWebInvitation } from "./web-session.ts";
 import { WebRegistrationGate } from "./WebRegistrationGate.tsx";
 import { WebFilesTabApp } from "./WebFilesTabApp.tsx";
 import { readFilesTabId } from "./web-files-tab.ts";
 
-const initialCode = native.isProductWeb ? readWebInvitation() : "";
 const filesTabId = native.isProductWeb
   ? readFilesTabId(location.hash)
   : undefined;
@@ -65,7 +63,7 @@ createRoot(document.getElementById("root")!).render(
         {!native.isWebRuntime && popout === "task-history" ? (
           <PopoutHistoryApp />
         ) : native.isProductWeb ? (
-          <WebRegistrationGate initialCode={initialCode}>
+          <WebRegistrationGate>
             {filesTabId === undefined ? (
               client
             ) : (

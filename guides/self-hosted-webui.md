@@ -18,14 +18,16 @@ On Windows, Linux or macOS, open **Settings → Mobile and WebUI** in the deskto
 
 ### Choose where to install the WebUI
 
-- **On your computer**, choose **This PC** (**This Mac** on macOS). The WebUI keeps running when you close the app. You can’t connect while the computer is asleep or off.
-- **To keep working after closing your laptop**, choose **Remote Linux server (SSH)** and enter the address of an always-on Linux x64 server you can reach over OpenSSH. On first connection, check that the host key fingerprint matches the server’s. WebUI setup requires no display or Node.js installation on the server. [Install the Host on the server](getting-started.md#install-over-ssh-from-the-desktop-app) so you can control it from your phone even with your laptop closed. A Host running on a sleeping laptop is inaccessible.
-- **For Linux ARM64 or Docker**, choose **Manual installation**. [Set up HTTPS](#1-set-up-https-with-tailscale-serve) and start the WebUI with [Docker Compose](#docker-compose). The official image supports Linux ARM64, including Raspberry Pi. If you use ARM64 Linux for the WebUI, run the Host on a separate supported machine.
+Select a connected Host to install the WebUI on that machine. The desktop app manages the WebUI through the Host connection. No separate SSH sign-in is needed. If the Host is missing, select **Open Host settings** to check registration and connectivity.
+
+- **On your computer**, select its Host. The WebUI keeps running when you close the app. You can’t connect while the computer is asleep or off.
+- **To keep working after closing your laptop**, [install the Host on an always-on server](getting-started.md#install-over-ssh-from-the-desktop-app), connect to it and select that Host. You can continue working on the server from your phone.
+- **For Linux ARM64 or Docker**, choose **Install manually on another server using Docker or a standalone binary**. [Set up HTTPS](#1-set-up-https-with-tailscale-serve) and start the WebUI with [Docker Compose](#docker-compose). The official image supports Linux ARM64, including Raspberry Pi. If you use ARM64 Linux for the WebUI, run the Host on a separate supported machine.
 
 ### Invite your browser
 
 1. Choose **How to access the WebUI**.
-   - **Tailscale Serve (recommended)** — Connect the machine running the WebUI and your phone to the same Tailscale network. Serve only forwards to `127.0.0.1` on the same machine. If a command appears, run it on the machine that will run the WebUI. For a new remote Linux installation, [set up persistent forwarding](#1-set-up-https-with-tailscale-serve) with `--bg` so it survives the SSH session. Temporary forwarding won’t work for setup. iori only reads your forwarding settings.
+   - **Tailscale Serve (recommended)** — Connect the machine running the WebUI and your phone to the same Tailscale network. Serve only forwards to `127.0.0.1` on the same machine. If a command appears, run it on the machine that will run the WebUI. Use `--bg` to [keep forwarding active](#1-set-up-https-with-tailscale-serve) after you close the terminal. Temporary forwarding won’t work for setup. iori only reads your forwarding settings.
    - **My HTTPS URL** — Enter the HTTPS URL for your domain. Under **Reverse proxy**, choose where your proxy runs in relation to the WebUI. Follow the [reverse proxy examples](#nginx-proxy-manager-caddy-or-nginx) to set up forwarding.
      - **Same machine (default)** — The WebUI listens on `127.0.0.1:<port>`. Forward requests to `http://127.0.0.1:<port>`.
      - **Another machine** — The WebUI listens on `0.0.0.0:<port>` (all IPv4 addresses). The proxy forwards requests over HTTP, so use a trusted LAN or VPN. **Before installation, configure the firewall on the WebUI machine to allow only the proxy to connect to this port.** Next to the LAN or VPN address your proxy can reach, click **Copy URL**. If the app shows `<IP>`, replace it with the WebUI machine’s LAN or VPN IPv4 address.
@@ -36,7 +38,7 @@ On Windows, Linux or macOS, open **Settings → Mobile and WebUI** in the deskto
 
 2. To add the Host on the same machine as the WebUI, check the box (off by default). You can also select **Add this Host** later or use only Hosts on other machines.
 3. Select **Install and invite**. The invitation works once and expires after 10 minutes. Keep the QR code and invitation link private.
-4. Under **Register a browser**, scan the QR code once with your phone’s camera. Open the invitation link in Safari on iPhone or Chrome on Android, enter a **Device name** and tap **Register**.
+4. Under **Register a browser**, scan the QR code once with your phone’s camera. Open the invitation link in Safari on iPhone or Chrome on Android. If it opens in another browser, tap **Copy link** and paste the link into the address bar of the browser you want to register. Open the link, enter a **Device name** and tap **Register**.
 
 You can start using the browser right away. Tap × to dismiss the banner suggesting you [add iori to your home screen](#add-the-webui-to-your-home-screen). If you still need to add a Host, go to [4. Add a Host](#4-add-a-host).
 
@@ -44,11 +46,11 @@ You can start using the browser right away. Tap × to dismiss the banner suggest
 
 ### Manage the WebUI from the desktop app
 
-Open **Settings → Mobile and WebUI**. If you have one installation, its details open directly. Usually, you can [add all your Hosts](#4-add-a-host) to a single WebUI. For a backup during maintenance or a move to another server, choose **… → Add WebUI in another location…**. Each WebUI has its own URL. The list on the left appears only when you have two or more installations.
+Open **Settings → Mobile and WebUI**. If you have one installation, its details open directly. Usually, you can [add all your Hosts](#4-add-a-host) to a single WebUI. For a backup during maintenance or a move to another server, choose **… → Enable WebUI on another Host…**. Each WebUI has its own URL. The list on the left appears only when you have two or more installations.
 
-For a remote installation, the list on your PC stores only non-secret information such as the SSH destination. Opening settings does not initiate an SSH connection. **Last checked** tells you when the app last checked the server. The app connects when you invite, list or revoke browsers or start, stop, restart or update the WebUI.
+Select **Browsers** in the diagram to invite browsers or revoke registrations. Select **WebUI** to start, stop or restart the service and check the connection. **Available Hosts** lists the Hosts registered browsers can control. Select **Add this Host** to include the Host on the same machine.
 
-- **Remove from list…** removes the entry from this PC. The WebUI keeps running on the server and registered browsers can still use it.
+- **Removing a Host** under **Settings → Host** removes it from the desktop app’s list. The WebUI keeps running and registered browsers can still use it.
 - **Uninstall** is available only from the details after connecting. The dialog initially selects **Cancel**. The option to delete data is off by default. Selecting it also deletes registrations, keys, settings and drafts. Uninstalling leaves the Linux linger setting unchanged. If a WebUI forwarding rule remains, use the command shown to remove just that rule.
 
 ## Switch from the Android app
@@ -189,6 +191,10 @@ The command displays an invitation code, a link and a QR code. All three represe
 1. Scan the QR code once with your phone’s camera and open the invitation link in Safari on iPhone or Chrome on Android. On a PC or another device, open the invitation link in the browser you want to register. You can also open the WebUI URL (`--public-url`) and paste the browser invitation code into **Invitation**.
 2. On **Register this browser**, enter a **Device name** to identify the browser, then select **Register**.
 
+If the invitation opens in another browser, select **Copy link** before registering. Paste the link into the address bar of the browser you want to use and open it there. If copying fails, copy the entire URL from the address bar.
+
+If the browser could not stay signed in, check that it allows cookies for the WebUI. If you use a reverse proxy, make sure it forwards the `Set-Cookie` header from the registration response to the browser. Register with a new invitation because the original one has already been used.
+
 ### Add the WebUI to your home screen
 
 You can keep using the registered browser. To use iori as an app or receive [push notifications](#push-notifications) on iPhone, follow these steps in the same browser after registering.
@@ -263,7 +269,7 @@ Depending on your browser, notifications travel through servers operated by Appl
 
 ## Update iori-web
 
-- **Desktop app** — Open the installation under **Settings → Mobile and WebUI** and select **Update**.
+- **Desktop app or registered browser** — Open **Settings → Updates**. A Host and the WebUI it manages share a **Host · WebUI** row. **Update all** updates the WebUI you’re using last. Save unsaved edits in Files before reloading. For Docker or a manually started WebUI, select **Update instructions**.
 - **Standalone** — Stop `iori-web`, replace the executable and run `./iori-web serve` with the same data directory.
 - **Docker Compose** — Keep the same `/data` volume and run `docker compose pull && docker compose up -d` in the directory containing `compose.yaml`. If you pinned a tag, change it to the desired version first.
 

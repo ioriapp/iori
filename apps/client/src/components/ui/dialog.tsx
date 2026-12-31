@@ -53,6 +53,77 @@ const workFrame = {
   "work-wide": "h-175 w-[min(60rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] sm:max-w-240",
 }
 
+function captureDialogOpener(dialog?: HTMLElement | null): HTMLElement | null {
+  if (typeof document === "undefined") return null
+  const active = document.activeElement
+  if (
+    !(active instanceof HTMLElement) ||
+    active === document.body ||
+    active === document.documentElement ||
+    dialog?.contains(active)
+  ) {
+    return null
+  }
+  if (active.closest('[role="menu"]')) {
+    const trigger = document.querySelector<HTMLElement>(
+      '[aria-haspopup="menu"][aria-expanded="true"], [aria-haspopup="menu"][data-state="open"]'
+    )
+    if (trigger) return trigger
+  }
+  return active
+}
+
+function restoreDialogFocus(opener: HTMLElement | null) {
+  if (typeof document === "undefined") return
+  // Another dialog or interactive control already holds focus.
+  const current = document.activeElement
+  if (current && current !== document.body && current !== document.documentElement) {
+    return
+  }
+  if (
+    opener &&
+    opener.isConnected &&
+    !opener.matches(":disabled") &&
+    opener.getClientRects().length > 0 &&
+    getComputedStyle(opener).visibility !== "hidden"
+  ) {
+    opener.focus({ preventScroll: true })
+    return
+  }
+  const fallback =
+    document.querySelector<HTMLElement>(
+      '[data-iori-view="settings"] [role="tab"][aria-selected="true"]'
+    ) ??
+    document.querySelector<HTMLElement>(
+      '[data-iori-view="settings"] h2, [data-iori-view="settings"] button:not(:disabled)'
+    )
+  fallback?.focus({ preventScroll: true })
+}
+
+function DialogUnmountFocusGuard({
+  openerRef,
+  closedNormallyRef,
+}: {
+  openerRef: React.RefObject<HTMLElement | null>
+  closedNormallyRef: React.RefObject<boolean>
+}) {
+  if (openerRef.current === null) {
+    openerRef.current = captureDialogOpener()
+  }
+  React.useEffect(() => {
+    closedNormallyRef.current = false
+    return () => {
+      const opener = openerRef.current
+      openerRef.current = null
+      requestAnimationFrame(() => {
+        if (closedNormallyRef.current) return
+        restoreDialogFocus(opener)
+      })
+    }
+  }, [openerRef, closedNormallyRef])
+  return null
+}
+
 function DialogContent({
   className,
   children,
@@ -60,6 +131,7 @@ function DialogContent({
   showCloseButton = true,
   closeDisabled = false,
   onOpenAutoFocus,
+  onCloseAutoFocus,
   onCompositionStartCapture,
   onCompositionEndCapture,
   onBlurCapture,
@@ -72,10 +144,20 @@ function DialogContent({
 }) {
   const t = useUiTranslation()
   const composing = React.useRef(false)
+  const openerRef = React.useRef<HTMLElement | null>(null)
+  const closedNormallyRef = React.useRef(false)
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
+        onCloseAutoFocus={(event) => {
+          closedNormallyRef.current = true
+          const opener = openerRef.current
+          openerRef.current = null
+          onCloseAutoFocus?.(event)
+          if (event.defaultPrevented) return
+          queueMicrotask(() => restoreDialogFocus(opener))
+        }}
         onCompositionStartCapture={(event) => {
           composing.current = true
           onCompositionStartCapture?.(event)
@@ -97,9 +179,11 @@ function DialogContent({
         }}
         onOpenAutoFocus={(event) => {
           composing.current = false
+          closedNormallyRef.current = false
+          const dialog = event.target as HTMLElement
+          openerRef.current ??= captureDialogOpener(dialog)
           onOpenAutoFocus?.(event)
           if (event.defaultPrevented) return
-          const dialog = event.target as HTMLElement
           const buttons = dialog.querySelectorAll<HTMLButtonElement>(
             '[data-slot="dialog-footer"] button:not(:disabled)'
           )
@@ -137,6 +221,10 @@ function DialogContent({
         )}
         {...props}
       >
+        <DialogUnmountFocusGuard
+          openerRef={openerRef}
+          closedNormallyRef={closedNormallyRef}
+        />
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>

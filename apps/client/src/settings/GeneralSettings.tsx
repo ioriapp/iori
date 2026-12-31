@@ -2,7 +2,7 @@ import { ExternalEditorGeneralSettings } from "../external-editor/ExternalEditor
 import type { ReactNode } from "react";
 import { SettingsSection as Section } from "../components/page-layout.tsx";
 import { Switch } from "../components/ui/switch.tsx";
-import { UpdateSettings } from "../updates/UpdateSettings.tsx";
+
 import { SwitchRow, type Preferences, type Translate } from "./shared.tsx";
 
 export function GeneralSettings({
@@ -40,16 +40,6 @@ export function GeneralSettings({
           </SwitchRow>
         </Section>
       )}
-      <UpdateSettings
-        t={t}
-        receiveDevelopmentVersions={
-          preferences.receiveDevelopmentVersions ?? false
-        }
-        onDevelopmentVersionsChange={(receiveDevelopmentVersions) =>
-          onPreferencesChange({ receiveDevelopmentVersions })
-        }
-        preferenceError={preferenceError("receiveDevelopmentVersions")}
-      />
       <ExternalEditorGeneralSettings
         defaultEditorId={preferences.externalEditor}
         onDefaultEditorChange={(externalEditor) =>

@@ -138,9 +138,9 @@ Gitの「変更」と「履歴」では`Ctrl+F`（macOSは`Cmd+F`）で複数フ
 
 1. PCアプリをインストールして起動します。画面の案内に従うと、同じPCにiori Hostがインストールされ、アプリが自動で接続します。招待コードは不要です。
 2. そのPCに使いたいCLIをインストールし、ログインします。ioriのサイドバーで「フォルダーを追加」を選び、プロジェクトを開きます。開始画面からCLIを選んで最初の依頼を送ります。
-3. スマートフォンでも使う場合は、PCアプリの「設定」→「モバイルとWebUI」で[WebUIをセットアップ](guides/self-hosted-webui.ja.md)します。このPCのHostを追加する項目にチェックを入れ、「インストールして招待」を選びます。スマートフォンのカメラで招待用のQRコードを1回読み取り、デバイス名を入力して登録します。必要に応じてホーム画面に追加します。iPhoneのプッシュ通知はホーム画面から開いたioriで有効にします。
+3. スマートフォンでも使う場合は、PCアプリの「設定」→「モバイルとWebUI」でこのPCのHostを選び、[WebUIをセットアップ](guides/self-hosted-webui.ja.md)します。このPCのHostを追加する項目にチェックを入れ、「インストールして招待」を選びます。スマートフォンのカメラで招待用のQRコードを1回読み取り、デバイス名を入力して登録します。必要に応じてホーム画面に追加します。iPhoneのプッシュ通知はホーム画面から開いたioriで有効にします。
 
-**ノートPCを閉じたあとも作業を続けるには**　Windows・Linux・macOSのPCアプリから[常時起動のLinux x64サーバーにHostをインストール](guides/getting-started.ja.md#pc-アプリから-ssh-でインストールする)し、「設定」→「モバイルとWebUI」→「リモートLinuxサーバー（SSH）」で同じサーバーにWebUIをインストールします。WebUIはPCアプリから管理でき、スマートフォンからはノートPCを経由せずにサーバー上のHostを操作できます。Linux ARM64でWebUIを動かす場合やDockerを使う場合は、[Docker Composeの手順](guides/self-hosted-webui.ja.md#docker-compose)を参照してください。
+**ノートPCを閉じたあとも作業を続けるには**　Windows・Linux・macOSのPCアプリから[常時起動のLinux x64サーバーにHostをインストール](guides/getting-started.ja.md#pc-アプリから-ssh-でインストールする)し、「設定」→「モバイルとWebUI」でそのHostを選び、同じサーバーにWebUIをインストールします。WebUIはPCアプリから管理でき、スマートフォンからはノートPCを経由せずにサーバー上のHostを操作できます。Linux ARM64でWebUIを動かす場合やDockerを使う場合は、[Docker Composeの手順](guides/self-hosted-webui.ja.md#docker-compose)を参照してください。
 
 **Macをお使いの方へ**　ioriを「アプリケーション」フォルダー（`/Applications`）にコピーし、そこから開きます。ioriはAppleのDeveloper IDによる署名と公証を受けていないため、初回起動時にmacOSが開発元を確認できないことがあります。公式リリースから入手し、改ざんされていないことを確認できた場合だけ、[「システム設定」→「プライバシーとセキュリティ」→「このまま開く」](https://support.apple.com/ja-jp/102445)を選びます。
 

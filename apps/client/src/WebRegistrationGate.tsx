@@ -1,3 +1,4 @@
+import { WebRestart } from "./updates/WebRestart.tsx";
 import { ItemButton } from "./components/ui/item-button.tsx";
 import {
   useEffect,
@@ -18,7 +19,8 @@ import {
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
 import { translator } from "./i18n.ts";
-import { ErrorMessage } from "./settings/shared.tsx";
+import { native } from "./native.ts";
+import { ErrorMessage, type Translate } from "./settings/shared.tsx";
 import { webNotifications } from "./web-push.ts";
 import { canUseWebQrScanner } from "./web-qr-scanner.ts";
 import { WebQrScannerDialog } from "./WebQrScannerDialog.tsx";
@@ -28,6 +30,9 @@ import {
   isIosWeb,
   isStandaloneWebApp,
   onWebSessionProblem,
+  readWebInvitation,
+  removeWebInvitation,
+  verifyWebRegistration,
   watchWebInvitations,
   webInvitationCode,
   webSessionProblem,
@@ -53,16 +58,64 @@ function webError(cause: unknown) {
   return "Could not connect to iori-web. Check your connection and try again.";
 }
 
-export function WebRegistrationGate({
-  children,
-  initialCode,
+const signInError =
+  "This browser could not stay signed in. Check your cookie and reverse proxy settings, then try again with a new invitation.";
+const alreadyRegistered =
+  "This browser is already registered. Open the invitation link in the browser you want to register.";
+
+function InvitationLink({
+  code,
+  busy,
+  t,
 }: {
-  children: ReactNode;
-  initialCode: string;
+  code: string;
+  busy: boolean;
+  t: Translate;
 }) {
+  const [result, setResult] = useState<"copied" | "error">();
+  const url =
+    location.origin +
+    location.pathname +
+    location.search +
+    "#invite=" +
+    encodeURIComponent(code);
+  return (
+    <div className="grid min-w-0 justify-items-start gap-2">
+      <p className="m-0 font-mono text-sm wrap-anywhere">{location.origin}</p>
+      <p className="m-0 text-sm leading-relaxed text-balance text-muted-foreground [word-break:auto-phrase]">
+        {t(
+          "This will register this browser. To use another browser, copy the link and open it there.",
+        )}
+      </p>
+      <Button
+        variant="outline"
+        aria-live="polite"
+        disabled={busy}
+        onClick={() => {
+          void native.clipboardWrite(url).then(
+            () => setResult("copied"),
+            () => setResult("error"),
+          );
+        }}
+      >
+        {t(result === "copied" ? "Copied" : "Copy link")}
+      </Button>
+      {result === "error" && (
+        <ErrorMessage
+          message={t(
+            "Could not copy. Copy the full URL from the address bar and open it in the browser you want to use.",
+          )}
+        />
+      )}
+    </div>
+  );
+}
+
+export function WebRegistrationGate({ children }: { children: ReactNode }) {
   const problem = useSyncExternalStore(onWebSessionProblem, webSessionProblem);
   const [session, setSession] = useState<WebSession>();
-  const [linkCode, setLinkCode] = useState(initialCode.trim());
+  const [retrySession, setRetrySession] = useState<WebSession>();
+  const [linkCode, setLinkCode] = useState("");
   const [code, setCode] = useState("");
   const [invitationError, setInvitationError] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -78,13 +131,40 @@ export function WebRegistrationGate({
       : navigator.language,
   );
 
-  async function load() {
+  async function load(accepted?: WebSession) {
     setError(undefined);
     try {
-      const current = await getWebSession();
-      if (!current.authenticated) webNotifications.cancel();
+      const result = accepted
+        ? await verifyWebRegistration(accepted)
+        : ({ kind: "ok", session: await getWebSession() } as const);
+      setRetrySession(undefined);
+      if (result.kind === "unauthenticated") {
+        setLinkCode(readWebInvitation());
+        setCode("");
+        setError(signInError);
+        return;
+      }
+      if (result.kind === "changed" || (accepted && problem === "expired")) {
+        // Start the new registration with fresh in-memory Client state.
+        location.reload();
+        return;
+      }
+      const current = result.session;
+      if (accepted) {
+        setNotice(installationHint());
+        setLinkCode("");
+        setCode("");
+        setDeviceName("");
+      }
+      if (current.authenticated) {
+        // Clean the URL before restoring a mobile workspace adds history entries.
+        const invitation = readWebInvitation();
+        removeWebInvitation();
+        if (invitation) setNotice(alreadyRegistered);
+      } else webNotifications.cancel();
       setSession(current);
     } catch (cause) {
+      setRetrySession(accepted);
       setError(webError(cause));
     }
   }
@@ -105,21 +185,18 @@ export function WebRegistrationGate({
   }, [showClient]);
 
   useLayoutEffect(() => {
-    return watchWebInvitations((invitation) => {
-      setLinkCode(invitation.trim());
+    return watchWebInvitations(showClient, (invitation) => {
+      if (showClient) {
+        if (invitation) setNotice(alreadyRegistered);
+        return;
+      }
+      setLinkCode(invitation);
+      if (!invitation) return;
       setCode("");
       setInvitationError(undefined);
-      if (session) setError(undefined);
+      if (session && !retrySession) setError(undefined);
     });
-  }, [session]);
-
-  useLayoutEffect(() => {
-    if (!showClient || !linkCode) return;
-    setLinkCode("");
-    setNotice(
-      "This browser is already registered. Open the invitation link in the browser you want to register.",
-    );
-  }, [showClient, linkCode]);
+  }, [session, showClient, retrySession]);
 
   useLayoutEffect(() => {
     const screen = deviceField.current?.closest("main");
@@ -131,7 +208,7 @@ export function WebRegistrationGate({
     });
     observer.observe(screen);
     return () => observer.disconnect();
-  }, [showClient, session]);
+  }, [showClient, session, retrySession]);
 
   function changeInvitation(value: string) {
     const next = webInvitationCode(value, location.origin);
@@ -155,20 +232,14 @@ export function WebRegistrationGate({
         linkCode || code.trim(),
         deviceName.trim(),
       );
-      if (problem === "expired") {
-        // Start the new registration with fresh in-memory Client state.
-        location.reload();
-        return;
-      }
-      setNotice(installationHint());
-      setLinkCode("");
-      setCode("");
-      setDeviceName("");
-      setSession(current);
+      if (linkCode && readWebInvitation() === linkCode) removeWebInvitation();
+      await load(current);
     } catch (cause) {
       const status =
         cause instanceof WebRequestError ? cause.status : undefined;
       if (status === 401) {
+        if (readWebInvitation() !== linkCode) return;
+        removeWebInvitation();
         setLinkCode("");
         setInvitationError(
           "This invitation cannot be used. Create a new invitation.",
@@ -213,19 +284,11 @@ export function WebRegistrationGate({
           )}
           {children}
         </div>
-        {problem === "outdated" && (
-          <div
-            role="alert"
-            className="pointer-events-auto fixed inset-x-0 top-0 z-(--z-toast) flex flex-wrap items-center justify-center gap-3 border-b border-status-waiting bg-card p-3 text-sm"
-          >
-            {t(
-              "This page and iori-web use different versions. Copy any unsaved drafts before reloading.",
-            )}
-            <Button onClick={() => location.reload()}>
-              {t("Reload page")}
-            </Button>
-          </div>
-        )}
+        <WebRestart
+          version={session.version}
+          t={t}
+          outdated={problem === "outdated"}
+        />
       </>
     );
   }
@@ -235,13 +298,13 @@ export function WebRegistrationGate({
         <span className="font-heading text-lg font-semibold tracking-tight">
           iori
         </span>
-        {!session ? (
+        {!session || retrySession ? (
           error ? (
             <>
               <ErrorMessage message={t(error)} />
               <Button
                 className="justify-self-start"
-                onClick={() => void load()}
+                onClick={() => void load(retrySession)}
               >
                 {t("Retry")}
               </Button>
@@ -254,7 +317,7 @@ export function WebRegistrationGate({
             <h1 className="m-0 font-heading text-xl font-semibold">
               {t("Register this browser")}
             </h1>
-            {problem === "expired" && (
+            {problem === "expired" && error !== signInError && (
               <div className="grid justify-items-start gap-2">
                 <p role="alert" className="m-0 text-sm text-status-failed-text">
                   {t(
@@ -271,9 +334,12 @@ export function WebRegistrationGate({
               </div>
             )}
             {linkCode ? (
-              <p className="m-0 font-mono text-sm wrap-anywhere">
-                {location.origin}
-              </p>
+              <InvitationLink
+                key={linkCode}
+                code={linkCode}
+                busy={busy}
+                t={t}
+              />
             ) : (
               <p className="m-0 text-sm leading-relaxed text-muted-foreground">
                 {t(

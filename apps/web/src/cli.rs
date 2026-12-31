@@ -158,6 +158,15 @@ pub async fn run() -> io::Result<()> {
         }
     }
     let positional = positional.iter().map(String::as_str).collect::<Vec<_>>();
+    if let ["update-helper", operation] = positional.as_slice()
+        && url.is_none()
+        && listen.is_none()
+        && static_dir.is_none()
+        && name.is_none()
+    {
+        let dir = data_dir.ok_or_else(usage)?;
+        return crate::updates::helper(Path::new(&dir), operation).await;
+    }
     if positional == ["manage-json"] {
         if url.is_some() || listen.is_some() || static_dir.is_some() || name.is_some() {
             return Err(usage());
@@ -401,7 +410,7 @@ async fn control_loop(
     }
 }
 
-fn running(dir: &Path) -> io::Result<bool> {
+pub(crate) fn running(dir: &Path) -> io::Result<bool> {
     let path = dir.join("server.lock");
     if !storage::existing(&path)? {
         return Ok(false);
@@ -414,6 +423,17 @@ fn running(dir: &Path) -> io::Result<bool> {
         }
         Ok(()) => Ok(false),
     }
+}
+
+pub(crate) async fn live_version(dir: &Path) -> Option<String> {
+    let reply = exchange(dir, Command::Status).await.ok()?;
+    reply["bootId"].as_str()?;
+    Some(reply["version"].as_str()?.to_owned())
+}
+
+#[cfg(windows)]
+pub(crate) async fn shutdown(dir: &Path) -> io::Result<()> {
+    exchange(dir, Command::Shutdown).await.map(drop)
 }
 
 async fn exchange(dir: &Path, command: Command) -> io::Result<Value> {

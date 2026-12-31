@@ -159,6 +159,10 @@ export function InviteQr({
           // eslint-disable-next-line shadcn/no-restyle -- Keep the QR quiet zone white in both themes.
           className="z-61 flex max-h-[calc(100dvh-3rem)] w-max max-w-[calc(100vw-3rem)] flex-col items-center gap-0 overflow-visible rounded-none border-0 bg-qr-paper p-0 shadow-none sm:max-w-[calc(100vw-3rem)]"
           showCloseButton={false}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            trigger.current?.focus({ preventScroll: true });
+          }}
           aria-describedby={undefined}
           onClick={(event) => {
             if (

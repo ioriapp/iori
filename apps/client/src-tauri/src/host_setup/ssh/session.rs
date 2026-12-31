@@ -91,48 +91,7 @@ pub async fn native_ssh_connect(
     session: String,
     purpose: String,
 ) -> Result<Value, Failure> {
-    open_session(app, state, destination, session, Some(&purpose)).await
-}
-
-pub(crate) async fn connect_web(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, State>,
-    destination: String,
-    session: String,
-) -> Result<(), Failure> {
-    open_session(app, state, destination, session, None)
-        .await
-        .map(drop)
-}
-
-pub(crate) struct WebSession {
-    pub machine: Value,
-    commands: mpsc::UnboundedSender<Request>,
-}
-
-impl State {
-    pub(crate) async fn web_session(&self, session: &str) -> Result<WebSession, String> {
-        let slots = self.sessions.lock().await;
-        let slot = slots
-            .get(session)
-            .filter(|s| s.shell.is_none() && s.machine["webDestination"].is_string())
-            .ok_or("disconnected")?;
-        Ok(WebSession {
-            machine: slot.machine.clone(),
-            commands: slot.commands.clone(),
-        })
-    }
-}
-
-impl WebSession {
-    pub(crate) async fn run(&self, script: String) -> Result<Vec<Value>, String> {
-        if self.machine["os"] != "Linux" {
-            return Err("unsupported".into());
-        }
-        request(&self.commands, Shell::Web, script)
-            .await
-            .map_err(|e| e.kind.to_owned())
-    }
+    open_session(app, state, destination, session, &purpose).await
 }
 
 async fn open_session(
@@ -140,7 +99,7 @@ async fn open_session(
     state: tauri::State<'_, State>,
     destination: String,
     session: String,
-    purpose: Option<&str>,
+    purpose: &str,
 ) -> Result<Value, Failure> {
     let closed = Arc::new(AtomicBool::new(false));
     emit(&app, &session, json!({"type":"stage","stage":"connect"}));
@@ -169,10 +128,9 @@ async fn connect(
     state: &State,
     destination: &str,
     session: &str,
-    purpose: Option<&str>,
+    purpose: &str,
     closed: Arc<AtomicBool>,
 ) -> Result<Value, Failure> {
-    let web = purpose.is_none();
     let destination = config::destination(destination)?;
     let session = session.to_string();
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -398,7 +356,7 @@ async fn connect(
                         let Some(request) = request else { break };
                         let script = remote::command(request.shell, &request.script);
                         last_error.lock().await.clear();
-                        logging.store(!web && !matches!(request.shell, Shell::Probe), Ordering::SeqCst);
+                        logging.store(!matches!(request.shell, Shell::Probe), Ordering::SeqCst);
                         pending = Some(request.reply);
                         tokio::select! {
                             result = input.write_all(script.as_bytes()) => result.map_err(|e|e.to_string())?,
@@ -418,7 +376,7 @@ async fn connect(
                                     };
                                     let _ = reply.send(result);
                                 }
-                            } else if !web && (value["type"] == "stage" || value["type"] == "linger") { emit(&event_app, &session, value); }
+                            } else if value["type"] == "stage" || value["type"] == "linger" { emit(&event_app, &session, value); }
                             else { if value["type"] == "machine" { authenticated = true; } values.push(value); }
                         } else if output::log_line(&line) && logging.load(Ordering::SeqCst) {
                             emit(&event_app, &session, json!({"type":"output","line":line}));
@@ -440,11 +398,7 @@ async fn connect(
         } else if was_cancelled {
             Failure::new("cancelled", "")
         } else {
-            let detail = if web && authenticated {
-                String::new()
-            } else {
-                last_error.lock().await.clone()
-            };
+            let detail = last_error.lock().await.clone();
             let detail = if detail.is_empty() {
                 outcome.err().unwrap_or_default()
             } else {
@@ -474,7 +428,7 @@ async fn connect(
         }
         let _ = done_tx.send(true);
     });
-    let values = request(&commands, Shell::Probe, remote::probe(web)).await?;
+    let values = request(&commands, Shell::Probe, remote::probe()).await?;
     let mut machine = values
         .iter()
         .find(|v| v["type"] == "machine" && v["os"] == "TGludXg=")
@@ -505,14 +459,11 @@ async fn connect(
     } else {
         Shell::Linux
     };
-    if !web && let Some(connection) = state.sessions.lock().await.get_mut(&connected_session) {
+    if let Some(connection) = state.sessions.lock().await.get_mut(&connected_session) {
         connection.shell = Some(shell);
     }
     machine["arch"] = json!(architecture(&machine["cpu"]));
-    if web {
-        machine["webDestination"] = json!(destination);
-    }
-    let host = if purpose.is_some_and(|p| p != "uninstall") && machine["installed"] == true {
+    let host = if purpose != "uninstall" && machine["installed"] == true {
         match request(&commands, shell, remote::control(shell, "host.info")).await {
             Ok(values) => Some(values),
             Err(failure) if failure.kind == "install" => None,

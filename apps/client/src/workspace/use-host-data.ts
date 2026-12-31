@@ -1,3 +1,4 @@
+import { maintenanceTerminals } from "../updates/terminals.ts";
 import {
   useCallback,
   useEffect,
@@ -232,6 +233,12 @@ export function useHostData({
   }, [terminalLists, inputPreferences, onInputPreferences, replacementParent]);
 
   const childrenByHost = useTeamChildren(connectedHosts, terminalLists);
+  useEffect(() => {
+    maintenanceTerminals.current = terminalLists;
+    return () => {
+      maintenanceTerminals.current = {};
+    };
+  }, [terminalLists]);
   const maintenanceSources = useRef({ terminalLists, childrenByHost });
   maintenanceSources.current = { terminalLists, childrenByHost };
   useEffect(() => {

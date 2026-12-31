@@ -1,6 +1,7 @@
 import * as v from "valibot";
 export const errorCodes = [
   "invalid_request",
+  "unsupported",
   "schedule_in_past",
   "unclosed_quote",
   "not_registered",
@@ -172,6 +173,16 @@ export function paramsOf<P, K extends keyof P>(
 export const nonNulText = v.pipe(
   identifier,
   v.check((value) => !value.includes("\0")),
+);
+export const httpUrl = v.pipe(
+  nonNulText,
+  v.maxLength(2048),
+  v.regex(/^https?:\/\/[^/\s\\][^\s\\]*$/iu),
+  v.url(),
+  v.check((value) => {
+    const url = new URL(value);
+    return !url.username && !url.password && url.port !== "0";
+  }),
 );
 export function readable<T>(
   parse: (value: unknown) => T,

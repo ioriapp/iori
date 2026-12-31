@@ -1,3 +1,5 @@
+import { openPath } from "./fixtures/journeys.ts";
+import { releaseSource } from "./fixtures/update-source.ts";
 import { mkdir } from "node:fs/promises";
 import { basename } from "node:path";
 import type { Locator, Page } from "@playwright/test";
@@ -301,34 +303,28 @@ test(
   "各設定タブの選択表示と幅がこのデバイスと一致する",
   { tag: ["@desktop", "@web-only"] },
   async ({ page, registeredApp: app }) => {
-    const url = new URL(app.url).searchParams.get("iori-bridge")!;
-    await page.routeWebSocket(url, (socket) => {
-      const bridge = socket.connectToServer();
-      socket.onMessage((message) => {
-        const { id, command } = JSON.parse(String(message)) as {
-          id: number;
-          command: string;
-        };
-        if (command === "native_web_setup_targets_list") {
-          const result = ["primary", "backup"].map((name) => ({
-            id: name,
-            kind: "ssh",
-            sshDestination: name,
-          }));
-          socket.send(JSON.stringify({ id, result }));
-        } else if (command === "native_web_setup_status") {
-          socket.send(JSON.stringify({ id, result: { installed: false } }));
-        } else bridge.send(message);
-      });
+    const second = await app.addHost();
+    await app.registerHost(second);
+    await releaseSource(page, app, "0.1.206", {
+      installed: true,
+      request: () => ({
+        installed: true,
+        running: true,
+        hosts: [],
+        browsers: [],
+      }),
     });
     await app.open(page);
-    await openFolder(page, app);
+    await openPath(page, app.folder, app.hostKey);
     const { nav, display } = await settingsNav(page);
     await display.click();
     await expect(display).toHaveAttribute("aria-current", "page");
     const checkSelection = await selectionReference(nav, display);
     await page.getByRole("tab", { name: "Host", exact: true }).click();
-    await checkSelection(nav, nav.getByRole("button", { name: app.hostName }));
+    await checkSelection(
+      nav,
+      nav.locator(`[data-iori-host-key="${app.hostKey}"]`),
+    );
     await page.getByRole("tab", { name: "Workspace", exact: true }).click();
     const workspace = nav.getByRole("button", { name: /project/ });
     await checkSelection(nav, workspace);
@@ -336,7 +332,9 @@ test(
     const locations = page.getByRole("navigation", {
       name: "Mobile and WebUI",
     });
-    const primary = locations.getByRole("button", { name: "primary" });
+    const primary = locations
+      .getByRole("button", { name: app.hostName })
+      .first();
     await checkSelection(locations, primary);
   },
 );
@@ -656,13 +654,14 @@ test.describe("モバイル幅の操作", { tag: ["@phone", "@web-only"] }, () =
 });
 
 test(
-  "設定の詳細を保ってHostとワークスペースを先頭から表示し、更新確認で背景を動かさない",
+  "設定の詳細を保ってHostとワークスペースを先頭から表示し、更新行に移動する",
   { tag: ["@desktop", "@web-only"] },
   async ({ page, registeredApp: app }) => {
     const second = await app.addHost({ updates: true });
     await app.registerHost(second);
     await app.request("folders.open", { path: app.folder });
     await second.request("folders.open", { path: second.folder });
+    await releaseSource(page, app, second.updateVersion!);
     await app.open(page);
     const mark = page.getByRole("img", { name: "Update available" });
     const settings = page.getByRole("button", {
@@ -672,16 +671,8 @@ test(
     const gear = page
       .getByRole("button", { name: "Host settings" })
       .filter({ has: mark });
-    async function offset(button: Locator) {
-      await expect(button.locator(mark)).toBeVisible();
-      const box = (await button.locator("svg").boundingBox())!;
-      const dot = (await button.locator(mark).boundingBox())!;
-      return {
-        top: dot.y - box.y,
-        right: box.x + box.width - dot.x - dot.width,
-      };
-    }
-    expect(await offset(settings)).toEqual(await offset(gear));
+    await expect(settings.locator(mark)).toBeVisible();
+    await expect(gear).toHaveCount(0);
     const { nav } = await settingsNav(page);
     const body = page.locator(".page-body:has(> [data-chapter])");
     const scroll = body.locator("..");
@@ -703,27 +694,16 @@ test(
     await page
       .getByRole("heading", { name: "Version", exact: true })
       .scrollIntoViewIfNeeded();
-    await nav.getByRole("button").filter({ has: mark }).click();
+    await nav.locator(`[data-iori-host-key="${second.hostKey}"]`).click();
     await expect(scroll).toHaveJSProperty("scrollTop", 0);
     expect(await previous.boundingBox()).not.toBeNull();
     const empty = page.getByText("No sites yet.");
     await expect(empty).toHaveCSS("text-align", "left");
-    const update = page.getByRole("button", { name: "Update", exact: true });
-    const version = page.getByRole("button", {
-      name: "Update iori Host",
-      exact: true,
-    });
-    await expect(version).toBeEnabled();
-    const dialog = page.getByRole("dialog", {
-      name: "Update iori Host",
-      exact: true,
-    });
+    const update = page.getByRole("button", { name: "Open Updates" });
     await checkButtonHeight(update);
     await update.click();
-    await expect(dialog).toBeVisible();
-    await expect(scroll).toHaveJSProperty("scrollTop", 0);
-    await page.keyboard.press("Escape");
-    await expect(update).toBeFocused();
-    await expect(scroll).toHaveJSProperty("scrollTop", 0);
+    await expect(
+      page.locator(`[data-iori-update-host="${second.hostKey}"]`),
+    ).toBeFocused();
   },
 );

@@ -6,8 +6,8 @@
     "apps/host/terminal-native/Cargo.toml": "ca0c3619db8ee446dc959d8f580386d3f6a90a2340249396a94d4932287f5569",
     "crates/iori-iroh-config/Cargo.toml": "8922013ae58173d5f63aef308ed7a800175bd9acbf5458a572343652effb2a52",
     "crates/iori-client-core/Cargo.toml": "9c9130b1dcf21542e7c834672e31e9a4a8f616b5f6cff1206befad5593710ee5",
-    "apps/web/Cargo.toml": "2da8736ec4106ecd184f5581fe39a27493abd1f385b4bbc63d4bc646969d03bc",
-    "apps/web/Cargo.lock": "583fdfcfc565a278a990392d0aea1ec58b414875a0983d807b30158bce894fdf",
+    "apps/web/Cargo.toml": "6d985b9fc48abf756268994631e46a0136d7fce9555e4599f71a9e619571a653",
+    "apps/web/Cargo.lock": "a774f514bb903cbf173d5bbe858e510595901369d2e584177e0465a3d28d01f7",
     "apps/client/src-tauri/Cargo.lock": "023fe6aca20ce0ffadd3c95b3c36d85273b1e12c54458a7cf9a233c3b37b02fa",
     "apps/client/src-tauri/Cargo.toml": "e7393192f0096632d7d1e099e0d18c37d3d3fb8b436978e5d01522f99e4a71f3",
     "apps/client/src-tauri/plugins/apk-installer/Cargo.toml": "d536a9b615c6e7e7fbfc88bae0dc5691ddbf4843bfd844e951102596798ced00",
@@ -2427,6 +2427,7 @@
       "security-framework-sys@2.17.0",
       "security-framework@3.7.0",
       "seize@0.5.1",
+      "semver@1.0.28",
       "serde@1.0.229",
       "serde_bytes@0.11.19",
       "serde_core@1.0.229",
@@ -2506,6 +2507,8 @@
       "zeroize@1.9.1",
       "zerotrie@0.2.5",
       "zerovec@0.11.9",
+      "zip@4.6.1",
+      "zlib-rs@0.6.8",
       "zmij@1.0.23"
     ],
     "client": [

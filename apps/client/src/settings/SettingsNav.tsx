@@ -19,15 +19,12 @@ import { AsyncState } from "../components/AsyncState.tsx";
 import type { ConnectionState } from "../connection.ts";
 import { native, type HostInfo } from "../native.ts";
 import { NameEllipsis, PathEllipsis } from "../reading/PathEllipsis.tsx";
-import {
-  hostNeedsUpdate,
-  useHostMaintenance,
-  inProgress,
-} from "../updates/host-controller.ts";
-import { UpdateMark } from "../updates/UpdateSettings.tsx";
+import { useHostMaintenance, inProgress } from "../updates/host-controller.ts";
+import { SettingsUpdateMark } from "../updates/UpdateSettings.tsx";
 import type { SettingsSection, Translate } from "./shared.tsx";
 
 export const sectionTitles: Record<SettingsSection, string> = {
+  updates: "Updates",
   general: "General",
   display: "Display",
   notifications: "Notifications",
@@ -62,6 +59,7 @@ export function scopeOf(section: SettingsSection) {
   if (hostSections.includes(section)) return "host";
   if (workspaceSections.includes(section)) return "workspace";
   if (section === "browsers" || section === "mobileWebUi") return "web";
+  if (section === "updates") return "updates";
   return "device";
 }
 export type WorkspaceOption = Pick<
@@ -89,15 +87,7 @@ export function hostStatus(state: ConnectionState, key: string) {
       return "Disconnected";
   }
 }
-export function SettingsTabs({
-  scope,
-  hasUpdate,
-  t,
-}: {
-  scope: string;
-  hasUpdate: boolean;
-  t: Translate;
-}) {
+export function SettingsTabs({ scope, t }: { scope: string; t: Translate }) {
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     list.current
@@ -110,16 +100,12 @@ export function SettingsTabs({
         ref={list}
         variant="line"
         aria-label={t("Settings")}
-        className="w-max border-b-0 [&>*]:flex-none [&>*]:gap-1 mobile:gap-0 mobile:[&>*]:min-h-touch-lg mobile:[&>*]:px-1.5"
+        className="w-max border-b-0 [&>*]:flex-none [&>*]:gap-1 mobile:gap-0 mobile:[&>*]:min-h-touch-lg mobile:[&>*]:px-1 mobile:[&>*]:min-w-touch"
       >
         <TabsTrigger value="device">
           {t(native.isProductWeb ? "This browser" : "This device")}
-          {!native.isProductWeb && <UpdateMark t={t} />}
         </TabsTrigger>
-        <TabsTrigger value="host">
-          {t("Host")}
-          <UpdateMark available={hasUpdate} t={t} />
-        </TabsTrigger>
+        <TabsTrigger value="host">{t("Host")}</TabsTrigger>
         <TabsTrigger value="workspace">{t("Workspace")}</TabsTrigger>
         <TabsTrigger
           value="web"
@@ -128,6 +114,10 @@ export function SettingsTabs({
           }
         >
           {t(native.isProductWeb ? "Browsers" : "Mobile and WebUI")}
+        </TabsTrigger>
+        <TabsTrigger value="updates">
+          {t("Updates")}
+          <SettingsUpdateMark t={t} corner={false} />
         </TabsTrigger>
       </TabsList>
     </div>
@@ -180,7 +170,6 @@ function HostRow({
           )}
         </>
       }
-      trailing={<UpdateMark available={hostNeedsUpdate(observed)} t={t} />}
     />
   );
 }
@@ -198,8 +187,7 @@ export function SettingsNav({
   onSelect,
   onRegisterNewHost,
   onRetry,
-  updateCount,
-  onBulkUpdate,
+
   t,
 }: {
   current: SettingsSection;
@@ -214,8 +202,6 @@ export function SettingsNav({
   onSelect: (section: SettingsSection, key?: string, path?: string) => void;
   onRegisterNewHost: () => void;
   onRetry: (key: string) => void;
-  updateCount: number;
-  onBulkUpdate: React.MouseEventHandler<HTMLButtonElement>;
   t: Translate;
 }) {
   const [query, setQuery] = useState("");
@@ -244,7 +230,6 @@ export function SettingsNav({
                 label={t("General")}
                 data-iori-action="settings-general"
                 onClick={() => onSelect("general")}
-                trailing={<UpdateMark t={t} />}
               />
               {notifications}
             </>
@@ -279,17 +264,6 @@ export function SettingsNav({
       {scope === "host" && (
         <>
           <div className="flex flex-col gap-1.5">
-            {hosts.length > 1 && updateCount > 0 && (
-              <Button
-                className="h-auto min-h-7 whitespace-normal"
-                onClick={onBulkUpdate}
-              >
-                {t("Update all ({count})").replace(
-                  "{count}",
-                  String(updateCount),
-                )}
-              </Button>
-            )}
             <Button
               variant="outline"
               className="h-auto min-h-7 whitespace-normal"

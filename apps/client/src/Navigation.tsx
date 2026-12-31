@@ -38,8 +38,7 @@ import { connection } from "./connection.ts";
 import { useForgeStatus, forgeKey } from "./forge-status.ts";
 import { issueRepositoryKey } from "./issues/issue-repositories.ts";
 import { SidebarSort, SortableSidebarItem } from "./SidebarSort.tsx";
-import { hostNeedsUpdate } from "./updates/host-controller.ts";
-import { UpdateMark, SettingsUpdateMark } from "./updates/UpdateSettings.tsx";
+import { SettingsUpdateMark } from "./updates/UpdateSettings.tsx";
 import { hasWindowChrome } from "./native.ts";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
@@ -135,7 +134,6 @@ export function Navigation({
   clientOs,
   onOpenQuickOpen,
   onReorderFolders,
-  observedHosts,
   mobileListVisible,
   listScrollTop,
   mobileUsage,
@@ -834,11 +832,6 @@ export function Navigation({
             >
               <span className="relative inline-flex">
                 <Settings className="size-3.5" aria-hidden="true" />
-                <UpdateMark
-                  corner
-                  t={t}
-                  available={hostNeedsUpdate(observedHosts[host.publicKey])}
-                />
               </span>
             </Button>
             <Button

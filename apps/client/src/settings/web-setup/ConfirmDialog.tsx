@@ -1,5 +1,5 @@
-import { type ComponentProps, useRef, useState } from "react";
-import { Status, Warning } from "../../components/flow/Notice.tsx";
+import { useRef, useState } from "react";
+import { Warning } from "../../components/flow/Notice.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import {
   Dialog,
@@ -14,38 +14,37 @@ import type { WebSetupBrowser } from "../../native.ts";
 import { ErrorMessage, type Translate } from "../shared.tsx";
 import { BrowserDates } from "./BrowserList.tsx";
 import { Option } from "./Fields.tsx";
-import type { Entry } from "./actions.ts";
 
-export type Confirmation = "update" | "uninstall" | "remove" | WebSetupBrowser;
+export type Confirmation = "uninstall" | WebSetupBrowser;
 
 export function ConfirmDialog({
   confirm,
-  entry,
+  url,
   localName,
   t,
   dates,
   busy,
-  progress,
   error,
   onClose,
+  restoreFocus,
   onSubmit,
 }: {
   confirm: Confirmation;
-  entry: Entry;
+  url?: string;
   localName: string;
   t: Translate;
   dates: Intl.DateTimeFormat;
   busy: boolean;
-  progress?: string;
   error?: string;
   onClose: () => void;
+  restoreFocus: () => void;
   onSubmit: (confirm: Confirmation, deleteData: boolean) => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
   const [deleteData, setDeleteData] = useState(false);
   const revoke = typeof confirm === "object" ? confirm : undefined;
   const uninstall = confirm === "uninstall";
-  const remove = confirm === "remove";
+
   return (
     <Dialog
       open
@@ -53,8 +52,11 @@ export function ConfirmDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <ConfirmationContent
-        confirm={confirm}
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          restoreFocus();
+        }}
         showCloseButton={false}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -68,13 +70,7 @@ export function ConfirmDialog({
                   "{name}",
                   () => revoke.name,
                 )
-              : t(
-                  remove
-                    ? "Remove from list"
-                    : uninstall
-                      ? "Uninstall the WebUI?"
-                      : "Update the WebUI?",
-                )}
+              : t("Uninstall the WebUI?")}
           </DialogTitle>
           <DialogDescription>
             {revoke && (
@@ -92,30 +88,26 @@ export function ConfirmDialog({
             {t(
               revoke
                 ? "The browser will disconnect immediately and stop receiving push notifications. Any unused invitations it issued will become invalid. To use iori in that browser again, register it with a new invitation."
-                : remove
-                  ? "This only removes the WebUI from this PC’s list. It won’t stop or uninstall the WebUI."
-                  : uninstall
-                    ? "Browsers will lose access to this WebUI."
-                    : "Browsers will disconnect during the update. Reconnect and reload the page after the update.",
+                : "Browsers will lose access to this WebUI.",
             )}
           </DialogDescription>
         </DialogHeader>
         <DialogBody className="wrap-anywhere">
           {!revoke && (
             <div className="grid gap-1">
-              <span>{entry.target.sshDestination ?? localName}</span>
-              <span>{entry.status?.publicUrl ?? entry.target.publicUrl}</span>
+              <span>{localName}</span>
+              <span>{url}</span>
             </div>
           )}
           {uninstall && (
             <>
-              {entry.env && (
+              {
                 <p>
                   {t(
                     "The Host, manually installed WebUI, linger and other forwarding settings won’t change.",
                   )}
                 </p>
-              )}
+              }
               <Option
                 disabled={busy}
                 label={t("Also delete WebUI data")}
@@ -123,11 +115,6 @@ export function ConfirmDialog({
                 onChange={setDeleteData}
               />
             </>
-          )}
-          {confirm === "update" && (
-            <div className="min-h-lh text-sm">
-              {progress && <Status>{t(progress)}</Status>}
-            </div>
           )}
           <ErrorMessage message={error} />
         </DialogBody>
@@ -148,35 +135,15 @@ export function ConfirmDialog({
             {t("Cancel")}
           </Button>
           <Button
-            variant={confirm === "update" ? "default" : "destructive"}
+            variant="destructive"
             pending={busy}
             disabled={busy}
             onClick={() => onSubmit(confirm, deleteData)}
           >
-            {t(
-              revoke
-                ? "Revoke registration"
-                : remove
-                  ? "Remove from list"
-                  : uninstall
-                    ? "Uninstall"
-                    : "webSetup.update",
-            )}
+            {t(revoke ? "Revoke registration" : "Uninstall")}
           </Button>
         </DialogFooter>
-      </ConfirmationContent>
+      </DialogContent>
     </Dialog>
   );
-}
-
-function ConfirmationContent({
-  confirm,
-  ...props
-}: Omit<ComponentProps<typeof DialogContent>, "frame"> & {
-  confirm: Confirmation;
-}) {
-  if (confirm === "uninstall") return <DialogContent {...props} frame="work" />;
-  if (confirm === "update")
-    return <DialogContent {...props} frame="work-compact" />;
-  return <DialogContent {...props} frame="confirm" />;
 }

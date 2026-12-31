@@ -1,8 +1,11 @@
 import { worktreePorts } from "../worktree-ports.ts";
 import {
   displayName,
+  parseReleaseChannels,
   parseUsageMappingRules,
   parseWorkspaceFilesSettings,
+  type ReleaseChannelsManifest,
+  type UpdateChannel,
   type CliUsagePool,
   type UsageMappingRule,
   type WorkspaceFilesSettings,
@@ -63,6 +66,71 @@ export function createSettingsRepository({
   saveOperation,
   replayOperation,
 }: Connection) {
+  function updateChannel(): UpdateChannel {
+    const row = database
+      .prepare("SELECT value FROM host_settings WHERE key = 'updateChannel'")
+      .get() as { value: Uint8Array } | undefined;
+    return row && Buffer.from(row.value).toString() === "prerelease"
+      ? "prerelease"
+      : "stable";
+  }
+  function setUpdateChannel(channel: UpdateChannel) {
+    database
+      .prepare(
+        "INSERT INTO host_settings(key,value) VALUES ('updateChannel',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      )
+      .run(Buffer.from(channel));
+  }
+  function savedReleaseChannels(): ReleaseChannelsManifest | undefined {
+    const row = database
+      .prepare("SELECT value FROM host_settings WHERE key = 'releaseChannels'")
+      .get() as { value: Uint8Array } | undefined;
+    if (!row) return undefined;
+    try {
+      return parseReleaseChannels(
+        JSON.parse(Buffer.from(row.value).toString("utf8")),
+      );
+    } catch {
+      return undefined;
+    }
+  }
+  // Both channels share the same signed index. Include observations made by older Hosts.
+  function releaseGeneration() {
+    const saved = savedReleaseChannels();
+    const row = database
+      .prepare(
+        "SELECT MAX(CAST(value AS INTEGER)) AS generation FROM host_settings WHERE key IN ('releaseGeneration.stable','releaseGeneration.prerelease')",
+      )
+      .get() as { generation: number | null };
+    if (saved && (row.generation === null || saved.generation > row.generation))
+      return saved.generation;
+    return row.generation;
+  }
+  function acceptReleaseGeneration(
+    channel: UpdateChannel,
+    generation: number | undefined,
+    manifest?: ReleaseChannelsManifest,
+  ) {
+    const latest = releaseGeneration();
+    if (generation === undefined) return latest === null;
+    if (latest !== null && generation < latest) return false;
+    if (manifest) {
+      database
+        .prepare(
+          "INSERT INTO host_settings(key,value) VALUES ('releaseChannels',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        )
+        .run(Buffer.from(JSON.stringify(manifest)));
+    }
+    return (
+      database
+        .prepare(
+          "INSERT INTO host_settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(value AS INTEGER) <= CAST(excluded.value AS INTEGER)",
+        )
+        .run("releaseGeneration." + channel, Buffer.from(String(generation)))
+        .changes !== 0
+    );
+  }
+
   function listeningPort(): number | undefined {
     const row = database
       .prepare("SELECT value FROM host_settings WHERE key = 'listeningPort'")
@@ -482,6 +550,11 @@ export function createSettingsRepository({
     saveWorkspaceCommands,
     workspaceFiles,
     saveWorkspaceFiles,
+    updateChannel,
+    setUpdateChannel,
+    savedReleaseChannels,
+    releaseGeneration,
+    acceptReleaseGeneration,
     listeningPort,
     saveListeningPort,
     customHostName,

@@ -584,11 +584,12 @@ export async function registerWebBrowser(
 ) {
   await page.goto(url);
   await expect(browserRegistration(page)).toBeVisible();
-  await expect(page).toHaveURL(new URL("/", url).href);
+  await expect(page).toHaveURL(url);
   await expect(page.getByLabel("Invitation", { exact: true })).toHaveCount(0);
   await page.getByLabel("Device name").fill(name);
   await page.getByRole("button", { name: "Register", exact: true }).click();
   await expect(browserRegistration(page)).toBeHidden();
+  await expect(page).toHaveURL(new URL("/", url).href);
 }
 
 export async function registerWebHost(page: Page, app: App) {

@@ -14,6 +14,8 @@ export interface UnsavedChangesDialogProps {
   onDiscard: () => void;
   onSave: () => void;
   saving?: boolean;
+  error?: string;
+  canSave?: boolean;
   t?: (key: string) => string;
   title?: string;
   filePath?: string;
@@ -30,6 +32,8 @@ export function UnsavedChangesDialog({
   onDiscard,
   onSave,
   saving = false,
+  error,
+  canSave = true,
   t,
   title,
   filePath,
@@ -71,6 +75,11 @@ export function UnsavedChangesDialog({
             {resolvedDescription}
           </DialogDescription>
         </DialogHeader>
+        {error && (
+          <p role="alert" className="text-sm text-status-failed-text">
+            {error}
+          </p>
+        )}
         {/* DOM order puts Cancel first (initial focus on open per dialogs.md).
             PC renders Cancel / Don't save / Save left-to-right; Mobile stacks
             flex-col-reverse with Save on top, each at 44px touch height. */}
@@ -95,16 +104,18 @@ export function UnsavedChangesDialog({
           >
             {resolvedDiscard}
           </Button>
-          <Button
-            type="button"
-            variant="default"
-            pending={saving}
-            data-iori-action="unsaved-save"
-            className="max-md:w-full max-md:text-sm"
-            onClick={onSave}
-          >
-            {resolvedSave}
-          </Button>
+          {canSave && (
+            <Button
+              type="button"
+              variant="default"
+              pending={saving}
+              data-iori-action="unsaved-save"
+              className="max-md:w-full max-md:text-sm"
+              onClick={onSave}
+            >
+              {resolvedSave}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

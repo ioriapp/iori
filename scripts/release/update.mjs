@@ -168,7 +168,12 @@ export async function update(request, os, work) {
     stage = "start";
     await os.start();
     ready = true;
-    await status({ phase: "succeeded" });
+    await status({
+      phase: "succeeded",
+      completed: Array.from(
+        new Set([...(request.status.completed ?? []), "host"]),
+      ),
+    });
   } catch (error) {
     // A ready Host stays running even if its result could not be persisted.
     if (ready) throw error;

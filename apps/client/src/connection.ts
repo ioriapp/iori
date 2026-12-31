@@ -285,6 +285,14 @@ export class ConnectionController {
     });
     void this.saveHost(host);
   }
+  updateHostInfo(
+    key: string,
+    patch: Pick<HostInfo, "updateChannel" | "coLocatedWebUi">,
+  ) {
+    const record = this.connections.get(key);
+    if (record?.connected)
+      this.observeHost(record, { ...record.host, ...patch });
+  }
   private refreshLocalHostKey() {
     const initial = this.state.initial;
     if (!initial || initial.mobile || !initial.canSetupHost) return;
@@ -395,6 +403,8 @@ export class ConnectionController {
               const host: HostInfo = {
                 ...knownHost,
                 ...event.host,
+                updateChannel: event.host.updateChannel,
+                coLocatedWebUi: event.host.coLocatedWebUi,
                 defaultHostName: event.host.defaultHostName,
                 customHostName: event.host.customHostName,
                 relay: event.host.relay,

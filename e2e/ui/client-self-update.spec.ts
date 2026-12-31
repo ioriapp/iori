@@ -35,7 +35,7 @@ test(
     await app.updates.publish();
 
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.locator('[data-iori-action="settings-general"]').click();
+    await page.getByRole("tab", { name: /^Updates/ }).click();
     const updates = page.locator('[data-iori-view="client-update"]');
     await updates
       .getByRole("button", { name: "Check for updates", exact: true })
@@ -43,12 +43,6 @@ test(
     await expect(
       updates.locator('[data-iori-state="update-version"]'),
     ).toHaveText(app.clientReleaseVersion!);
-    await expect(
-      updates.getByRole("checkbox", {
-        name: "Also update connected iori Hosts (1)",
-        exact: true,
-      }),
-    ).toBeChecked();
     const installButton = updates.getByRole("button", {
       name: "Restart to update",
       exact: true,
@@ -58,19 +52,6 @@ test(
     const restartedPage = await app.updates.restart(page, () =>
       installButton.click(),
     );
-
-    const hostUpdatesDialog = restartedPage.getByRole("dialog", {
-      name: "Update iori Host",
-      exact: true,
-    });
-    await expect(hostUpdatesDialog).toBeVisible({ timeout: 30_000 });
-    await expect(
-      hostUpdatesDialog.locator(`[data-iori-update-host="${app.hostKey}"]`),
-    ).toHaveCount(1);
-    await hostUpdatesDialog
-      .getByRole("button", { name: "Close", exact: true })
-      .click();
-    await expect(hostUpdatesDialog).toBeHidden();
 
     await expect(
       restartedPage.locator(
@@ -92,13 +73,9 @@ test(
     await restartedPage
       .getByRole("button", { name: "Settings", exact: true })
       .click();
-    await restartedPage
-      .locator('[data-iori-action="settings-general"]')
-      .click();
+    await restartedPage.getByRole("tab", { name: /^Updates/ }).click();
     await expect(
-      restartedPage.locator(
-        '[data-iori-view="client-update"] .update-current-controls > span',
-      ),
-    ).toHaveText(app.clientReleaseVersion!);
+      restartedPage.locator('[data-iori-view="client-update"]'),
+    ).toContainText(app.clientReleaseVersion!);
   },
 );

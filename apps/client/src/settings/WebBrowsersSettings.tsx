@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { FieldRow, SettingsSection } from "../components/page-layout.tsx";
 import { Badge } from "../components/ui/badge.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -77,6 +77,8 @@ export function WebBrowsersSettings({
   language: string;
   onNestedBack: (close?: () => void) => void;
 }) {
+  const revokeTrigger = useRef<HTMLButtonElement>(null);
+  const reloadButton = useRef<HTMLButtonElement>(null);
   const [browsers, setBrowsers] = useState<WebBrowser[]>();
   const [invitation, setInvitation] = useState<WebInvitation | "expired">();
   const [inviteFailed, setInviteFailed] = useState(false);
@@ -151,7 +153,10 @@ export function WebBrowsersSettings({
       await revokeWebBrowser(browser.id);
       setSelected(undefined);
       if (browser.current) blockWebSession("expired");
-      else reload();
+      else {
+        revokeTrigger.current = null;
+        reload();
+      }
     } catch {
       setRevokeFailed(true);
     } finally {
@@ -181,7 +186,7 @@ export function WebBrowsersSettings({
       </SettingsSection>
       <SettingsSection
         actions={
-          <Button variant="outline" onClick={reload}>
+          <Button ref={reloadButton} variant="outline" onClick={reload}>
             {t("Reload")}
           </Button>
         }
@@ -206,7 +211,10 @@ export function WebBrowsersSettings({
               <Button
                 variant="outline"
                 disabled={Boolean(busy)}
-                onClick={() => setSelected(browser)}
+                onClick={(event) => {
+                  revokeTrigger.current = event.currentTarget;
+                  setSelected(browser);
+                }}
               >
                 {t("Revoke registration")}
               </Button>
@@ -280,7 +288,16 @@ export function WebBrowsersSettings({
         open={Boolean(selected)}
         onOpenChange={(open) => !open && closeDialog()}
       >
-        <DialogContent showCloseButton={false}>
+        <DialogContent
+          showCloseButton={false}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const trigger = revokeTrigger.current;
+            (trigger?.isConnected ? trigger : reloadButton.current)?.focus({
+              preventScroll: true,
+            });
+          }}
+        >
           <DialogHeader>
             <DialogTitle className="wrap-anywhere">
               {selected?.current

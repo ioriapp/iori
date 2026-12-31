@@ -12,9 +12,12 @@ import { SettingsSection, FieldRow } from "../components/page-layout.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Spinner } from "../components/ui/spinner.tsx";
 import { Progress } from "../components/ui/progress.tsx";
+import { failureMessage } from "../settings/web-setup/actions.ts";
 import { connection } from "../connection.ts";
 
 export const failures: Record<string, string> = {
+  version_mismatch: failureMessage("update", "version_mismatch"),
+  webUi: failureMessage("update", "webUi"),
   service:
     "This iori Host is not running as a service. Start it using the installation script to update or restart it here.",
   source:
@@ -57,6 +60,42 @@ export const updateSteps: Record<string, string> = {
   start: "Start iori Host",
   restore: "Restore iori Host",
 };
+export function updateOutcome(
+  status: MaintenanceStatus | undefined,
+  t: (key: string) => string,
+) {
+  if (!status || status.kind !== "update") return;
+  const webOnly = status.stage === "webUi";
+  const webError =
+    status.webUiError ??
+    (webOnly && status.phase === "failed"
+      ? (status.reason ?? "webUi")
+      : undefined);
+  const failed = status.phase === "failed";
+  if (!webError && !failed) return;
+  const messages: string[] = [];
+  if (status.completed?.includes("host")) messages.push(t("Host updated."));
+  if (status.completed?.includes("webUi")) messages.push(t("WebUI updated."));
+  if (failed && !webOnly) {
+    messages.push(t(failures[status.reason ?? "request"] ?? failures.request));
+    if (status.restored && status.reason !== "startup")
+      messages.push(t("The previous Host version was restored."));
+    if (status.restored === false && status.reason !== "restore")
+      messages.push(t(failures.restore));
+  }
+  if (webError) {
+    const restored =
+      status.webUiRestored ?? (webOnly ? status.restored : undefined);
+    messages.push(t("Could not update the WebUI."));
+    const reason = failureMessage("update", webError);
+    if (reason !== "Could not update the WebUI. Retry.")
+      messages.push(t(reason));
+    if (restored) messages.push(t("The previous WebUI version was restored."));
+    if (restored === false && webError !== "rollback_failed")
+      messages.push(t(failureMessage("update", "rollback_failed")));
+  }
+  return messages.join(" ");
+}
 export function HostMaintenanceProgress({
   hostKey,
   status,
@@ -82,17 +121,22 @@ export function HostMaintenanceProgress({
       ? Math.floor(((status.received ?? 0) * 100) / status.total)
       : null;
   const action = t(
-    status.kind === "update"
-      ? "Updating iori Host"
-      : status.kind === "restart"
-        ? "Restarting iori Host"
-        : "Uninstalling iori Host",
+    status.stage === "webUi"
+      ? "Updating the WebUI"
+      : status.kind === "update"
+        ? "Updating iori Host"
+        : status.kind === "restart"
+          ? "Restarting iori Host"
+          : "Uninstalling iori Host",
   );
   const label =
     status.phase === "failed"
       ? t(
           {
-            update: "Could not update iori Host",
+            update:
+              status.stage === "webUi"
+                ? "Could not update the WebUI."
+                : "Could not update iori Host",
             restart: "Could not restart iori Host",
             uninstall: "Could not uninstall iori Host",
           }[status.kind],
@@ -195,6 +239,7 @@ export function HostMaintenanceWork({
       {plan.targets.length > 0 && (
         <SettingsSection
           data-iori-maintenance-working="true"
+          framed
           title={
             <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
               {t("Work that will be interrupted")}

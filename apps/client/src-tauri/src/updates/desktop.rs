@@ -22,10 +22,7 @@ pub async fn check(
     app: &tauri::AppHandle,
     development: bool,
 ) -> Result<Option<Available>, Failure> {
-    let Some(endpoint) = super::release::endpoint(development, "updater.json").await? else {
-        *app.state::<Pending>().0.lock().await = None;
-        return Ok(None);
-    };
+    let (endpoint, target) = super::channels::updater(development).await?;
     let endpoint = endpoint
         .parse()
         .map_err(|e: url::ParseError| Failure::Source.log(e))?;
@@ -45,7 +42,7 @@ pub async fn check(
         notes_url: notes(&update.version),
     });
     if let Some(update) = update {
-        if !allowed(&update.download_url) {
+        if update.version != target.to_string() || !allowed(&update.download_url) {
             return Err(Failure::Verification.log("Update download is outside the distribution"));
         }
         if pending

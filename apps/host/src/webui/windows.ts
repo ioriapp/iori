@@ -1,4 +1,5 @@
-$ErrorActionPreference = 'Stop'
+// Keep the task hidden and restrict WebUI data to the interactive user.
+export const windowsTask = String.raw`$ErrorActionPreference = 'Stop'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $name = 'iori-web-managed'
 if ($env:IORI_WEB_ACTION -eq 'prepare') {
@@ -60,3 +61,4 @@ if ($env:IORI_WEB_ACTION -eq 'starting') {
 $task.Enabled = $false
 $task.Stop(0)
 if ($env:IORI_WEB_ACTION -eq 'uninstall') { $folder.DeleteTask($name, 0) }
+`;

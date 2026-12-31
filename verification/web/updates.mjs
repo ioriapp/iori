@@ -54,6 +54,43 @@ export function updateCommands(source, { download = false } = {}) {
           },
         }
       : {}),
+    native_release_channels: async ({ includePrerelease } = {}) => {
+      if (!source) throw new Error("source");
+      const stableRes = await fetch(source + "/latest/download/updater.json");
+      if (!stableRes.ok) throw new Error(`HTTP ${stableRes.status}`);
+      const stableData = await stableRes.json();
+      let prerelease;
+      if (includePrerelease) {
+        const list = await fetch(source + "/api/releases");
+        if (!list.ok) throw new Error(`HTTP ${list.status}`);
+        const releases = await list.json();
+        const newest = releases
+          .filter((release) => !release.draft)
+          .map((release) => release.tag_name.slice(1))
+          .sort(semver.rcompare)[0];
+        if (newest && semver.gt(newest, stableData.version)) {
+          const preRes = await fetch(
+            source + `/download/v${newest}/updater.json`,
+          );
+          if (!preRes.ok) throw new Error(`HTTP ${preRes.status}`);
+          const preData = await preRes.json();
+          prerelease = {
+            version: preData.version,
+            notesUrl: source + "/notes",
+          };
+        }
+      }
+      return {
+        schemaVersion: 1,
+        generation: 1,
+        publishedAt: "2026-01-01T00:00:00Z",
+        stable: {
+          version: stableData.version,
+          notesUrl: source + "/notes",
+        },
+        ...(prerelease ? { prerelease } : {}),
+      };
+    },
     native_update_check: async ({ development }) => {
       let path = "/latest/download/updater.json";
       if (development) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { InviteQr } from "../../InviteQr.tsx";
 import { registeredMessage } from "../../i18n.ts";
 import { Status, Text, Warning } from "../../components/flow/Notice.tsx";
@@ -12,14 +12,13 @@ import {
   DialogTitle,
 } from "../../components/ui/dialog.tsx";
 import {
-  native,
   type WebSetupBrowser,
   type WebSetupInvite,
   type WebSetupInviteStatus,
   type WebSetupHost,
 } from "../../native.ts";
 import { ErrorMessage, type Translate } from "../shared.tsx";
-import { remoteAction, type Remote } from "./actions.ts";
+import { webUi } from "./actions.ts";
 import { CopyValue, LocalHostAccess } from "./Fields.tsx";
 
 export function InviteDialog({
@@ -27,11 +26,14 @@ export function InviteDialog({
   language,
   dates,
   onClose,
+  onChange,
+  restoreFocus,
   onRevoke,
   onNestedBack,
   notice,
   host,
-  remote,
+  hostKey,
+  onRegistered,
   retryAdd,
   adding,
   invite,
@@ -46,10 +48,13 @@ export function InviteDialog({
   language: string;
   dates: Intl.DateTimeFormat;
   onClose: () => void;
-  onRevoke: (browser: WebSetupBrowser) => void;
+  onChange: () => void;
+  restoreFocus: () => void;
+  onRevoke: (browser: WebSetupBrowser, trigger: HTMLButtonElement) => void;
   onNestedBack: (close?: () => void) => void;
   notice?: string;
-  remote?: Remote;
+  hostKey: string;
+  onRegistered: (browser: WebSetupBrowser) => void;
   host?: WebSetupHost;
   retryAdd: () => void;
   adding: boolean;
@@ -59,7 +64,7 @@ export function InviteDialog({
   canOverride: boolean;
   issue: (override: boolean) => void;
   issuing: boolean;
-  issueFailed: boolean;
+  issueFailed?: string;
 }) {
   const [restoring, setRestoring] = useState(!!invite);
   const [result, setResult] = useState<WebSetupInviteStatus>();
@@ -67,6 +72,13 @@ export function InviteDialog({
   const [error, setError] = useState<string>();
   const [pollFailed, setPollFailed] = useState(false);
   const browser = result?.browser;
+  const close = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (browser) {
+      onRegistered(browser);
+      close.current?.focus();
+    }
+  }, [browser, onRegistered]);
   const busy = issuing || cancelling || adding;
 
   useEffect(() => {
@@ -82,11 +94,9 @@ export function InviteDialog({
     }
     const poll = async () => {
       try {
-        const next = remote
-          ? await remoteAction<WebSetupInviteStatus>(remote, "invite_status", {
-              id: invite.id,
-            })
-          : await native.webSetupInviteStatus(invite.id);
+        const next = await webUi(hostKey, "webUi.invite.status", {
+          id: invite.id,
+        });
         if (!active) return;
         setPollFailed(false);
         if (next.status !== "pending") {
@@ -96,7 +106,7 @@ export function InviteDialog({
         setRestoring(false);
       } catch (cause) {
         if (!active) return;
-        if (cause === "not_found") {
+        if (cause instanceof Error && cause.message === "not_found") {
           finish({ status: "expired" });
           return;
         }
@@ -113,19 +123,16 @@ export function InviteDialog({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [invite, onInvite, cancelling, remote?.session, remote?.id]);
+  }, [invite, onInvite, cancelling, hostKey]);
 
   async function cancel() {
     if (!invite) return;
     setCancelling(true);
     setError(undefined);
     try {
-      if (remote) {
-        // The SSH command has no result. Poll for cancellation or registration.
-        await remoteAction(remote, "invite_cancel", { id: invite.id });
-        return;
-      }
-      const response = await native.webSetupInviteCancel(invite.id);
+      const response = await webUi(hostKey, "webUi.invite.cancel", {
+        id: invite.id,
+      });
       // Registration may have won the race. In that case, resume polling.
       if (response.cancelled) {
         onInvite(undefined);
@@ -147,7 +154,10 @@ export function InviteDialog({
       }}
     >
       <DialogContent
-        frame="work-tall"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          restoreFocus();
+        }}
         className="sm:max-w-136"
         aria-describedby={undefined}
         closeDisabled={busy}
@@ -236,19 +246,24 @@ export function InviteDialog({
           ) : warning ? (
             <Warning>
               <p>{warning}</p>
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => issue(false)}
-              >
-                {t("Check again")}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" disabled={busy} onClick={onChange}>
+                  {t("Change WebUI URL…")}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => issue(false)}
+                >
+                  {t("Check again")}
+                </Button>
+              </div>
             </Warning>
           ) : null}
           <ErrorMessage
             message={
               issueFailed
-                ? t("Could not create the invitation. Retry.")
+                ? t(issueFailed)
                 : error
                   ? t(error)
                   : pollFailed
@@ -272,11 +287,19 @@ export function InviteDialog({
             <Button
               variant="outline"
               disabled={busy}
-              onClick={() => onRevoke(browser)}
+              onClick={(event) => onRevoke(browser, event.currentTarget)}
             >
               {t("Revoke registration")}
             </Button>
           )}
+          <Button
+            ref={close}
+            variant="outline"
+            disabled={busy}
+            onClick={onClose}
+          >
+            {t("Close")}
+          </Button>
           {result ? (
             <Button
               disabled={busy}
@@ -288,13 +311,14 @@ export function InviteDialog({
               {t("webSetup.newInvitation")}
             </Button>
           ) : !invite && !issuing && (canOverride || issueFailed) ? (
-            <Button disabled={busy} onClick={() => issue(canOverride)}>
+            <Button
+              variant={warning ? "outline" : "default"}
+              disabled={busy}
+              onClick={() => issue(canOverride)}
+            >
               {t(canOverride ? "Issue invitation code" : "Retry")}
             </Button>
           ) : null}
-          <Button variant="outline" disabled={busy} onClick={onClose}>
-            {t("Close")}
-          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

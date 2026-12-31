@@ -3,12 +3,11 @@ import { Button } from "../../components/ui/button.tsx";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { Radio } from "../../components/ui/native-fields.tsx";
 import { Status, Text, Warning } from "../../components/flow/Notice.tsx";
-import { shellArgument } from "../../host-setup/ssh-errors.ts";
 import {
   native,
   type ListenScope,
   type WebSetupStatus,
-  type WebSetupRemoteEnv,
+  type WebSetupHost,
   type WebSetupTailscaleStatus,
 } from "../../native.ts";
 import { ErrorMessage, type Translate } from "../shared.tsx";
@@ -28,7 +27,7 @@ export function CopyValue({
   const current = result?.value === value ? result : undefined;
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
-      <code className="min-w-0 flex-1 basis-52 select-text font-mono text-sm wrap-anywhere">
+      <code className="min-w-0 flex-1 basis-52 select-text font-mono text-sm wrap-anywhere mobile:basis-full">
         {value}
       </code>
       <Button
@@ -104,7 +103,7 @@ export function ReverseProxy({
     <>
       <fieldset className="flex min-w-0 flex-wrap gap-x-5 gap-y-2">
         <legend className="mb-2 font-medium">{t("Reverse proxy")}</legend>
-        {(["loopback", "any"] as const).map((value) => (
+        {(["loopback", "all_ipv4"] as const).map((value) => (
           <label key={value} className="flex items-center gap-2">
             <Radio
               name="reverse-proxy"
@@ -137,7 +136,7 @@ export function ReverseProxy({
           )}
         </>
       )}
-      {scope === "any" && (
+      {scope === "all_ipv4" && (
         <Warning>
           {t(
             "The WebUI accepts connections on all IPv4 addresses. Traffic to the forwarding address uses HTTP, so allow only the reverse proxy in the firewall.",
@@ -154,7 +153,7 @@ export function LocalHostAccess({
   t,
 }: {
   installing?: boolean;
-  host: NonNullable<WebSetupStatus["localHost"]>;
+  host: WebSetupHost & { connectionScope?: string };
   t: Translate;
 }) {
   return (
@@ -180,27 +179,27 @@ export const funnelWarning =
 
 export function LingerWarning({
   env,
+  hostName,
   t,
   onCheck,
   busy,
 }: {
-  env: WebSetupRemoteEnv;
+  env: WebSetupStatus;
+  hostName: string;
   t: Translate;
   onCheck: () => void;
   busy: boolean;
 }) {
-  if (env.linger === "enabled") return null;
-  const command =
-    env.lingerCommand ??
-    (env.user && `sudo loginctl enable-linger ${shellArgument(env.user)}`);
+  if (!env.linger || env.linger === "enabled") return null;
+  const command = env.lingerCommand;
   return (
     <Warning>
       <p>
         {t(
           env.linger === "disabled"
-            ? "The WebUI will stop when you sign out. Run this command on the server to keep it running after you sign out. You can also set this up later."
-            : "The WebUI may stop after you sign out. Run this command on the server to keep it running after you sign out. You can also set this up later.",
-        )}
+            ? "The WebUI will stop when you sign out. Run this command in a terminal on {hostName} to keep it running after you sign out. You can also set this up later."
+            : "The WebUI may stop after you sign out. Run this command in a terminal on {hostName} to keep it running after you sign out. You can also set this up later.",
+        ).replace("{hostName}", () => hostName)}
       </p>
       {command && <CopyValue value={command} label="Copy command" t={t} />}
       <Button variant="outline" disabled={busy} onClick={onCheck}>
@@ -212,10 +211,12 @@ export function LingerWarning({
 
 export function ForegroundWarning({
   serve,
+  hostName,
   required,
   t,
 }: {
   serve?: WebSetupTailscaleStatus;
+  hostName: string;
   required?: boolean;
   t: Translate;
 }) {
@@ -229,11 +230,19 @@ export function ForegroundWarning({
         </p>
       )}
       {serve.recommendedCommand && (
-        <CopyValue
-          value={serve.recommendedCommand}
-          label="Copy command"
-          t={t}
-        />
+        <>
+          <p>
+            {t("Run this command in a terminal on {hostName}.").replace(
+              "{hostName}",
+              () => hostName,
+            )}
+          </p>
+          <CopyValue
+            value={serve.recommendedCommand}
+            label="Copy command"
+            t={t}
+          />
+        </>
       )}
     </Warning>
   );

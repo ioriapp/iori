@@ -14,10 +14,19 @@ export async function handleMaintenance(
     case "host.info":
       response = { ok: true, result: await hostInfo() };
       break;
+    case "host.update.channel.set":
+      host.store.setUpdateChannel(request.params.channel);
+      await host.webUi.syncChannel();
+      response = { ok: true, result: request.params };
+      break;
     case "host.update.prepare":
       response = {
         ok: true,
-        result: await maintenance.plan("update", request.params.version),
+        result: await maintenance.plan(
+          "update",
+          request.params.version,
+          request.params.includeCoLocatedWebUi,
+        ),
       };
       break;
     case "host.uninstall.prepare":

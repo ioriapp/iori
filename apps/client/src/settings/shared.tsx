@@ -67,6 +67,7 @@ export type SettingsSection =
   | "general"
   | "browsers"
   | "mobileWebUi"
+  | "updates"
   | "notifications"
   | "display"
   | "keyboard"
@@ -176,12 +177,6 @@ export function InstantSavedStatus({
 }
 
 export type MobileWebUiPreselect = {
-  sshDestination?: string;
   hostName?: string;
   hostPublicKey?: string;
-};
-export type KnownHostTarget = {
-  publicKey: string;
-  hostName: string;
-  sshDestination?: string;
 };

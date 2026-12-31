@@ -127,13 +127,12 @@ export function SshSetup({
   callbacks.current = { t, onCompleted, onClose };
   hidden.current = !(open || detailOpen);
   const webUi =
-    machine?.os === "Linux" && registered && onOpenMobileWebUi
+    registered && onOpenMobileWebUi
       ? () => {
           const host = state.initial?.hosts.find(
             (item) => item.publicKey === registered,
           );
           onOpenMobileWebUi({
-            sshDestination: destination,
             hostName: host?.hostName ?? destination,
             hostPublicKey: registered,
           });

@@ -15,6 +15,7 @@ export * from "./forge-pr.ts";
 export * from "./forge-ci.ts";
 export { compareVersions } from "./version.ts";
 export * from "./maintenance.ts";
+export * from "./webui.ts";
 export * from "./record-summary.ts";
 export * from "./board.ts";
 export {
@@ -187,6 +188,7 @@ export type {
   WorkspaceFilesSettings,
 } from "./host-values.ts";
 export {
+  hostUpdateChannel,
   DEFAULT_FILES_EXCLUDE,
   FILES_EXCLUDE_MAX_ENTRIES,
   FILES_EXCLUDE_MAX_PATTERN_LENGTH,

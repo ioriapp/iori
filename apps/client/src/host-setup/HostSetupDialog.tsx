@@ -8,7 +8,6 @@ import {
 } from "@iori/protocol";
 import { native } from "../native.ts";
 import { connection } from "../connection.ts";
-import { useWebSetupStatus } from "../settings/web-setup/status.ts";
 import { notices } from "../notices.ts";
 import { clientVersion } from "../updates/host-controller.ts";
 import { Button } from "../components/ui/button.tsx";
@@ -74,8 +73,7 @@ export function HostSetupDialog({
     connection.subscribe,
     connection.getSnapshot,
   );
-  const webSetup = useWebSetupStatus(!state.initial?.mobile);
-  const openWebUi = webSetup.status?.supported ? onOpenMobileWebUi : undefined;
+  const openWebUi = !state.initial?.mobile ? onOpenMobileWebUi : undefined;
   const [remote, setRemote] = useState(false);
   const [name, setName] = useState(deviceName);
   const [local, setLocal] = useState<LocalHost>();

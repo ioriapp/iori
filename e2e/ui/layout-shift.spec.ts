@@ -1,3 +1,4 @@
+import { releaseSource } from "./fixtures/update-source.ts";
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -753,15 +754,16 @@ test(
   },
 );
 
-test.describe("Client更新後の起動", () => {
+test.describe("更新の停止確認", () => {
   test.use({ clientUpdates: true });
 
   test(
-    "Hostが1件でも停止の確認で見出しと右端の閉じるボタンが動かない",
+    "停止対象の確認中もHostの一覧が動かず、キャンセル後に元の操作に戻れる",
     desktop,
     async ({ page, registeredApp: app }) => {
       const host = await app.addHost({ updates: true });
       await app.registerHost(host);
+      await releaseSource(page, app, host.updateVersion!);
       await app.open(page);
       await openPath(page, host.folder, host.hostKey);
       await launch(page, host.cliId);
@@ -773,53 +775,24 @@ test.describe("Client更新後の起動", () => {
         JSON.stringify({ id: "active", hook: "UserPromptSubmit" }),
       );
       await app.terminalText(id, "ACTOR_HOOK:active");
-      await app.faults.hold("host.update.prepare");
-      // Supply the pending update saved by the previous Client at the native boundary.
-      await page.routeWebSocket(
-        new URL(app.url).searchParams.get("iori-bridge")!,
-        (route) => {
-          const server = route.connectToServer();
-          route.onMessage((data) => {
-            const { command, id, args } = JSON.parse(String(data));
-            if (
-              command === "native_load_view" &&
-              args.scope === "client-update-hosts"
-            )
-              route.send(
-                JSON.stringify({
-                  id,
-                  result: {
-                    version: host.updateVersion,
-                    hostKeys: [host.hostKey],
-                  },
-                }),
-              );
-            else server.send(data);
-          });
-        },
-      );
-      await page.reload();
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("tab", { name: /^Updates/ }).click();
+      const row = page.locator(`[data-iori-update-host="${host.hostKey}"]`);
+      const update = row.getByRole("button", {
+        name: "Update",
+        exact: true,
+        includeHidden: true,
+      });
+      const before = await boxes(row, update);
+      await update.click();
       const dialog = page.getByRole("dialog", { name: "Update iori Host" });
-      const close = dialog.getByRole("button", { name: "Close", exact: true });
-      const footer = dialog.locator('[data-slot="dialog-footer"]');
-      const frame = () =>
-        boxes(
-          dialog,
-          dialog.getByRole("heading", { name: "Update iori Host" }),
-          close,
-          footer,
-        );
-      await expect(dialog.getByText("Checking", { exact: true })).toBeVisible();
-      const initial = await frame();
-      await app.faults.clear();
       await expect(
-        dialog.getByRole("button", { name: "Stop and update", exact: true }),
+        dialog.getByRole("button", { name: "Stop and update" }),
       ).toBeVisible();
-      const final = await frame();
-      expect(final).toEqual(initial);
-      const button = final[2]!,
-        row = final[3]!;
-      expect(button.x + button.width).toBe(row.x + row.width);
+      expect(await boxes(row, update)).toEqual(before);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(update).toBeFocused();
+      expect(await boxes(row, update)).toEqual(before);
     },
   );
 });
