@@ -8,7 +8,7 @@ import {
   agentIndicatorStatus,
   type AgentStateKey,
 } from "../board/board-state.tsx";
-import type { TaskEventsData } from "@iori/protocol";
+import type { TaskEventsData, TaskParticipant } from "@iori/protocol";
 
 const indicators = {
   Accepted: {
@@ -43,7 +43,9 @@ const states = {
 export function taskStatus({
   status,
   decision,
-}: Partial<TaskEventsData["task"]>) {
+}: Partial<TaskEventsData["task"]> & {
+  stoppedBy?: TaskParticipant["stoppedBy"];
+}) {
   return decision
     ? decision === "accept"
       ? "Accepted"

@@ -43,6 +43,10 @@ export type NavigationProps = HostDataState & {
   listScrollTop: RefObject<number>;
   mobileUsage?: ReactNode;
   mobileAttention?: ReactNode;
+  pcAttention?: ReactNode;
+  attentionOpen?: boolean;
+  attentionHasRows?: boolean;
+  onAttentionOpenChange?: (open: boolean) => void;
   teamsHostKey?: string;
   onTeams: (host: HostInfo) => void;
   issueRepositories: Record<string, ForgeIssueRepository | null>;

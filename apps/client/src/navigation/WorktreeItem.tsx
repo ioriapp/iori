@@ -82,6 +82,7 @@ import { basename, terminalTitle, worktreeLabel } from "../workspace-panel.tsx";
 import { WorktreeActivity } from "./WorktreeActivity.tsx";
 import { isEndedChild } from "../teams/ChildRows.tsx";
 import { SessionRow } from "./SessionRow.tsx";
+import { conversationExpandKey } from "./status-view-model.ts";
 import type { ActivityGroup, NavigationProps } from "./types.ts";
 
 export function matchesWorktreeNeedle({
@@ -117,7 +118,7 @@ export function matchesWorktreeNeedle({
   );
 }
 
-const FORGE_MARKS_CLASS = cn(
+export const FORGE_MARKS_CLASS = cn(
   "[&_.nav-forge-passed]:text-status-running-text [&_.nav-forge-open]:text-status-running-text",
   "[&_.nav-forge-failed]:text-status-failed-text [&_.nav-forge-closed]:text-status-failed-text",
   "[&_.nav-forge-running]:text-muted-foreground [&_.nav-forge-running_svg]:stroke-[2.6]",
@@ -368,6 +369,7 @@ export function WorktreeItem({
   folder,
   item,
   needle,
+  activeOnly,
   isMobile,
   isSelected,
   pinned,
@@ -397,6 +399,9 @@ export function WorktreeItem({
   onOpenBoard,
   mobileRows,
   disconnected,
+  expandedChildren,
+  onToggleChildren,
+  forceExpandChildren = false,
   onOpenCi,
   onDragView,
   onOpenTerminal,
@@ -412,6 +417,7 @@ export function WorktreeItem({
   folder: FolderHistoryItem;
   item: Worktree;
   needle: string;
+  activeOnly: boolean;
   isMobile: boolean;
   isSelected: boolean;
   pinned: boolean;
@@ -441,6 +447,9 @@ export function WorktreeItem({
   onOpenBoard: NavigationProps["onOpenBoard"];
   mobileRows?: ReturnType<typeof mobileWorktreeRows>;
   disconnected: boolean;
+  expandedChildren?: ReadonlySet<string>;
+  onToggleChildren?: (conversationKey: string, expanded: boolean) => void;
+  forceExpandChildren?: boolean;
   onOpenCi: NavigationProps["onOpenCi"];
   onDragView: NavigationProps["onDragView"];
   onOpenTerminal: NavigationProps["onOpenTerminal"];
@@ -498,7 +507,7 @@ export function WorktreeItem({
   const visibleChildren = mobileRows?.children ?? childRows.children;
   const hasRows =
     !inArchivedSection && (terminals.length > 0 || visibleChildren.length > 0);
-  const forceOpen = !isMobile && Boolean(needle);
+  const forceOpen = !isMobile && Boolean(needle || activeOnly);
   const open = !hasRows || !collapsed.has(id) || forceOpen;
 
   const activity = new Map<string, ActivityGroup>();
@@ -541,6 +550,22 @@ export function WorktreeItem({
   const currentChild = currentId
     ? visibleChildren.find((child) => child.terminalId === currentId)
     : undefined;
+  const currentChildParent = currentChild
+    ? terminals.find(
+        (terminal) => terminal.id === currentChild.parentTerminalId,
+      )
+    : undefined;
+  const currentChildConversationExpanded = currentChildParent?.teamConversation
+    ? forceExpandChildren ||
+      Boolean(
+        expandedChildren?.has(
+          conversationExpandKey(
+            host.publicKey,
+            currentChildParent.teamConversation,
+          ),
+        ),
+      )
+    : true;
   const currentBoard =
     effectiveSelected && open && activeBoardConversation
       ? terminals.find(
@@ -554,6 +579,7 @@ export function WorktreeItem({
         ({ id }) => id === (currentChild?.parentTerminalId ?? currentId),
       ) &&
       (!currentChild ||
+        !currentChildConversationExpanded ||
         !isEndedChild(currentChild) ||
         expandedParents.has(currentChild.parentTerminalId)));
 
@@ -944,7 +970,33 @@ export function WorktreeItem({
                   isMobile={isMobile}
                   boardSelected={terminal === currentBoard}
                   mobileChildren={mobileRows?.children}
+                  forceExpandChildren={forceExpandChildren}
                   parentStartedAt={starts?.get(terminal.id)}
+                  childrenExpanded={
+                    terminal.teamConversation
+                      ? forceExpandChildren ||
+                        Boolean(
+                          expandedChildren?.has(
+                            conversationExpandKey(
+                              host.publicKey,
+                              terminal.teamConversation,
+                            ),
+                          ),
+                        )
+                      : true
+                  }
+                  onChildrenExpandedChange={
+                    terminal.teamConversation && onToggleChildren
+                      ? (expanded) =>
+                          onToggleChildren(
+                            conversationExpandKey(
+                              host.publicKey,
+                              terminal.teamConversation!,
+                            ),
+                            expanded,
+                          )
+                      : undefined
+                  }
                   onBoard={
                     terminal.teamConversation
                       ? () =>

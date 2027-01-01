@@ -23,4 +23,4 @@
 - タッチ操作では `Button` の透明な余白で[タップ領域](ui.md#画面の骨組み)を確保する。「行の高さ」に合わせる一覧行は `mobile` と `pointer-coarse` の両方で `min-h-touch`、仮想一覧の計測には `LIST_ROW_PROBE_CLASS` と `useRowHeight` を使う。ダイアログ下部は `DialogFooter` で44pxを確保する。
 - `AsyncState` の[0件表示](ui.md#内容の状態)は、画面・ペイン全体では中央揃え、設定の章や見出しの下のセクション内では左揃えにする。
 
-モックアップも `apps/client/src/` に置き、`pnpm lint` を実行する。配色は [共通のトークン](visual-style.md#スタイルの実装基盤)を使う。部品の見た目は `variant` と `size` で選ぶ。
+`src/catalog/` は単体の共通部品や小さな部品状態の表示確認専用とし、画面全体の比較用モックアップや簡易ダイアログを `catalog/` 内に自作しない（`pnpm lint` で検査）。既存画面の事前比較が必要なときは仮画面を別造りせず、作業ツリーの実Clientの対象箇所だけを最小限試作して検証用Host＋WebUIで実画面の現状／提案スクリーンショットを比較する。

@@ -46,6 +46,8 @@ const v1 = async (waiting, notify = false) => {
   const url = process.env.IORI_CLI_HOOK_URL;
   const roots = new Map();
   const errors = new Map();
+  const roles = new Map();
+  const prompted = new Set();
   const post = sender(waiting);
   return {
     config: async (config) => {
@@ -77,6 +79,25 @@ const v1 = async (waiting, notify = false) => {
     if (e === 'session.created' || e === 'session.updated') {
       if (p.info?.id) roots.set(p.info.id, !p.info.parentID);
       return;
+    }
+    if (e === 'message.updated') {
+      const info = p.info;
+      if (info?.id && (info.role === 'user' || info.role === 'assistant')) {
+        roles.set(info.id, info.role);
+        if (roles.size > 256) roles.delete(roles.keys().next().value);
+      }
+      return;
+    }
+    if (e === 'message.part.updated') {
+      const part = p.part;
+      if (part?.type === 'text' && !part.synthetic && typeof part.text === 'string'
+          && part.text.trim() && typeof part.messageID === 'string'
+          && roles.get(part.messageID) === 'user' && !prompted.has(part.messageID)) {
+        prompted.add(part.messageID);
+        if (prompted.size > 256) prompted.delete(prompted.keys().next().value);
+        post('user_prompt_submit', {sessionID:p.sessionID, prompt:part.text});
+        return;
+      }
     }
     if (e === 'session.error' || e === 'session.status') {
       // Only known subagents are excluded. A resumed session may precede
@@ -135,13 +156,27 @@ export default {
       try { await update; }
       catch (error) { configured.delete(sessionID); throw error; }
     };
-    if (directory) await ctx.session.hook('prompt', ({sessionID}) => ensureTeamFilesPermission(sessionID));
     const notify = !!notifyFile;
+    const post = sender();
+    const roots = new Map();
+    if ((directory || process.env.IORI_CLI_HOOK_URL) && typeof ctx.session?.hook === 'function') {
+      await ctx.session.hook('prompt', async (properties) => {
+        const sessionID = properties?.sessionID ?? properties?.sessionId;
+        const prompt = typeof properties?.prompt === 'string'
+          ? properties.prompt
+          : typeof properties?.prompt?.text === 'string'
+            ? properties.prompt.text
+            : typeof properties?.text === 'string'
+              ? properties.text
+              : typeof properties?.message === 'string' ? properties.message : undefined;
+        if (typeof prompt === 'string' && prompt.trim() && roots.get(sessionID) !== false)
+          post('user_prompt_submit', {sessionID, prompt});
+        if (directory && sessionID) return ensureTeamFilesPermission(sessionID);
+      });
+    }
     if (!process.env.IORI_CLI_HOOK_URL && !notify) return;
     const waiting = new Set();
     const legacy = await v1(waiting, notify);
-    const post = sender();
-    const roots = new Map();
     const tools = new Map();
     const commands = new Map();
     const questions = new Set();

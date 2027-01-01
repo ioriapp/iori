@@ -118,6 +118,12 @@ export interface CliDefinition extends CliSummary {
   listSessions?: (
     context: CliSessionListContext,
   ) => Promise<readonly RawCliExternalSession[] | undefined>;
+  /** A known title for an existing session, read from the CLI's own records. */
+  sessionTitle?: (context: {
+    session: import("@iori/protocol").CliSession;
+    cwd?: string;
+    version?: string;
+  }) => Promise<string | undefined>;
   prepareSession?: (context: {
     shell: import("../terminal/platform.ts").ShellDefinition;
     command: string;

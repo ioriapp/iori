@@ -44,6 +44,7 @@ async function startTask(
   );
   await app.terminalText(parent, /ACTOR_RESULT:delegate:.*"ok":true/);
   await sidebar(page, mobile);
+  await page.getByRole("button", { name: "Expand Board", exact: true }).click();
   const row = page.locator("[data-iori-child-id]").filter({ hasText: title });
   await expect(row).toHaveAttribute("data-iori-child-state", "running");
   await row.getByRole("button").first().click();

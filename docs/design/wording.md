@@ -144,6 +144,7 @@
 | 除外パターンを追加する（Add Pattern）                                      | パターンを追加                                                              | —                                                                                | VS Code 日本語言語パック（`addPattern`）                                                                                                                     |
 | Exclude Pattern                                                            | 除外パターン                                                                | —                                                                                | VS Code 日本語言語パック（`excludePatternInputPlaceholder`）                                                                                                 |
 | 作業領域（Workspace）                                                      | ワークスペース                                                              | —                                                                                | VS Code 日本語言語パック・Microsoft                                                                                                                          |
+| 一覧の表示のグループ切替（Workspace / Recent）                             | ワークスペース・最近                                                        | —                                                                                | VS Code 日本語言語パック（`Workspace`→ワークスペース、`Recent`→最近）                                                                                        |
 | 1つ前の状態・一覧（Previous）                                              | 前回                                                                        | 以前（直近1回を指すとき）                                                        | Apple（Last Refresh→前回の更新）・Microsoft                                                                                                                  |
 | 通信できない状態（Offline）                                                | オフライン                                                                  | —                                                                                | VS Code・Apple・Microsoft・Android                                                                                                                           |
 | 応答待ちの期限超過（Timeout）                                              | タイムアウト                                                                | 時間切れ（画面の文として）                                                       | Microsoft・Android（`httpErrorTimeout`→タイムアウト）                                                                                                        |
@@ -187,7 +188,7 @@
 | 直近に開いた対象の一覧（Recent）                                           | 最近使った項目                                                              | —                                                                                | Apple（`Open Recent`→最近使った項目を開く）・VS Code（`Recent`→最近）                                                                                        |
 | フォルダーやファイル階層から選ぶ（Browse）                                 | 参照                                                                        | —                                                                                | Microsoft・VS Code 日本語言語パック（`Browse`→参照）                                                                                                         |
 | 確認が必要な項目の一覧（To check）                                         | 確認が必要                                                                  | —                                                                                | ioriの画面の文（Quick Openの承認待ち・質問待ち・失敗・応答なし・未読の完了の見出し。Attentionと区別する）                                                    |
-| 作業中の対象だけに絞り込む（Active only）                                  | 作業中のみ                                                                  | —                                                                                | ioriの画面の文（PCのサイドバーとモバイルの一覧で共通）                                                                                                       |
+| 作業中の対象だけに絞り込む（Active only）                                  | 作業中のみ                                                                  | —                                                                                | ioriの画面の文（PCのサイドバーとモバイルの一覧で共通。表示のグループ切替と独立したトグル）                                                                   |
 | 絞り込みを解除する（Clear filter）                                         | 絞り込みを解除                                                              | —                                                                                | [VS Code][vscode-ja]（`Clear Filters`→フィルターの解除）・Apple（`Clear Filters`→フィルタを解除）。ioriの「絞り込み」に合わせる                              |
 | ファイルやフォルダーの属性情報（Properties）                               | プロパティ                                                                  | 情報（画面のメニュー・ダイアログ見出しとして）                                   | Microsoft・Apple・VS Code（`Properties`→プロパティ）                                                                                                         |
 | ファイルや項目の種別（Type / Kind）                                        | 種類                                                                        | タイプ・種別                                                                     | VS Code・Apple・Microsoft（`Type`・`Kind`→種類）                                                                                                             |
@@ -232,13 +233,14 @@
 | WebUIのURLを変更する（Change WebUI URL…）                                  | WebUIのURLを変更…                                                           | —                                                                                | VS Code（`Change`→変更）。SSHの接続先と区別する                                                                                                              |
 | スマートフォンでの利用（Use on a smartphone…）                             | スマートフォンで使う…                                                       | —                                                                                | Microsoftのsmartphone。設定画面を開く操作に「…」を付ける                                                                                                     |
 | 現在使っているブラウザの登録                                               | このブラウザ                                                                | —                                                                                | VS Codeの `this browser page` と既存の「ブラウザ」                                                                                                           |
-| WebUIに登録済みのHost                                                      | 操作できる Host                                                             | —                                                                                | WebUIを管理するHostと区別するioriの表現                                                                                                                      |
+| WebUIに登録済みのHost                                                      | 操作できるHost                                                              | —                                                                                | WebUIを管理するHostと区別するioriの表現                                                                                                                      |
 | 同居Hostの識別                                                             | WebUIと同じマシン                                                           | —                                                                                | 既存の「同じマシン」に基準を明記する                                                                                                                         |
 | Hostの設定への移動                                                         | Hostの設定を開く                                                            | —                                                                                | VS Code（`Open Settings`→設定を開く）                                                                                                                        |
 | WebUIへの接続確認                                                          | 接続を確認                                                                  | —                                                                                | VS Code（`Check your connection`→接続を確認）                                                                                                                |
 | WebUIが接続を受け付ける範囲                                                | 接続の受け付け範囲                                                          | —                                                                                | 接続を受け付けるアドレスの範囲を示すioriの表現                                                                                                               |
 | WebUIを手動で導入する（Manual installation）                               | 手動インストール                                                            | —                                                                                | VS Code（`Manual Install`→手動インストール）                                                                                                                 |
 | セルフホストWebUIのガイドを開く（Open guide）                              | ガイドを開く                                                                | —                                                                                | VS Code（`Open troubleshooting guide`→トラブルシューティング ガイドを開く）                                                                                  |
+| Hostのない別サーバーで手動導入する見出し（Use on another server）          | 別のサーバーで使う                                                          | —                                                                                | 既存の「スマートフォンで使う…」「別のマシン」に合わせる（Owner承認済み）                                                                                     |
 | 保存した状態を確認した時点（Last checked）                                 | 前回の確認                                                                  | —                                                                                | macOSのSoftwareUpdate（`Last checked: %@`→前回の確認: %@）                                                                                                   |
 | 別のHostでWebUIを有効にする                                                | 別のHostでWebUIを有効にする…                                                | —                                                                                | Host同居WebUIの追加導入（接続済みHost一覧から選択）                                                                                                          |
 | 管理一覧への追加・削除（Add to list / Remove from list…）                  | 一覧に追加・一覧から削除…                                                   | —                                                                                | macOS（`Remove From List`→リストから削除）。ioriの「一覧」に合わせ、アンインストールと区別する                                                               |
@@ -322,10 +324,15 @@
 
 「追加の指示」は目標欄の「追加の指示で目標を更新」に合わせる。VS CodeやiOSでもInstructionsに「指示」を使う。
 
-| English                | 日本語             |
-| ---------------------- | ------------------ |
-| Your request           | 追加の指示         |
-| Started when delegated | 委譲で作業中に変更 |
+| English          | 日本語       |
+| ---------------- | ------------ |
+| Your request     | 追加の指示   |
+| Started          | 開始         |
+| Progress updated | 進捗を更新   |
+| Updated          | 更新         |
+| Moved to waiting | 未着手に戻す |
+| Goal set         | 目標を設定   |
+| Goal updated     | 目標を変更   |
 
 ### BoardとRecordsのタスクの履歴
 
@@ -489,34 +496,38 @@ Gitの操作名はcommit・push・fetchの表記を保つ。「分岐」はVS Co
 
 状態、件数、難易度、バージョンは表示言語に合わせる。ラベル、読み上げ名、行の補足、通知で同じ状態語を使う。
 
-| 意味                           | 日本語          | 英語                            |
-| ------------------------------ | --------------- | ------------------------------- |
-| 内容を取得中                   | 読み込み中      | Loading                         |
-| Agentが作業中                  | 実行中          | Running                         |
-| WebプレビューをAgentと共有中   | 共有中          | Sharing                         |
-| Agentがページを操作中          | 操作中          | Interacting                     |
-| 共有を停止中                   | 停止中          | Stopping                        |
-| 共有の残り時間                 | 残り{minutes}分 | {minutes}m left                 |
-| CLIの許可を待っている          | 承認待ち        | Approval / Waiting for approval |
-| 許可の回答を送信した           | 許可しました    | Allowed                         |
-| 拒否の回答を送信した           | 拒否しました    | Denied                          |
-| Orchestratorの判定を待っている | 判定待ち        | Pending                         |
-| 応答・作業が終わった           | 完了            | Done / Finished                 |
-| 操作・作業が失敗した           | 失敗            | Failed                          |
-| 作業が停止した                 | 停止            | Stopped                         |
-| 作業の開始を待っている         | 待機中          | Waiting                         |
-| 作業を待つ状態に戻った         | 待機中          | Idle                            |
-| 開始したAgentが応答していない  | 応答なし        | Not responding                  |
-| Hostに接続中                   | 接続中          | Connecting                      |
-| Hostに接続済み                 | 接続済み        | Connected                       |
-| Hostに未接続                   | 未接続          | Disconnected                    |
-| 保存が済んだ                   | 保存済み        | Saved                           |
-| 作業の難しさ                   | 難易度          | Difficulty                      |
-| 難易度の段階                   | 高・中・低      | High / Medium / Low             |
-| 定義・製品のバージョン         | バージョン      | Version                         |
-| 通知の件数                     | 通知 1件        | 1 notification                  |
-| 完了の件数                     | 完了 3件        | 3 finished                      |
-| 使用トークン量                 | トークン 412k   | 412k tokens                     |
+| 意味                                 | 日本語          | 英語                            |
+| ------------------------------------ | --------------- | ------------------------------- |
+| 内容を取得中                         | 読み込み中      | Loading                         |
+| Agentが作業中                        | 実行中          | Running                         |
+| WebプレビューをAgentと共有中         | 共有中          | Sharing                         |
+| Agentがページを操作中                | 操作中          | Interacting                     |
+| 共有を停止中                         | 停止中          | Stopping                        |
+| 共有の残り時間                       | 残り{minutes}分 | {minutes}m left                 |
+| CLIの許可を待っている                | 承認待ち        | Approval / Waiting for approval |
+| 承認や質問への入力を待っている       | 入力待ち        | Needs input                     |
+| 質問への回答を待っている             | 質問待ち        | Waiting for answer              |
+| 許可の回答を送信した                 | 許可しました    | Allowed                         |
+| 拒否の回答を送信した                 | 拒否しました    | Denied                          |
+| Orchestratorの判定を待っている       | 判定待ち        | Pending                         |
+| 応答・作業が終わった                 | 完了            | Done / Finished                 |
+| 応答・作業が終わってまだ開いていない | 未読            | Unread                          |
+| 画面外にある未読の件数               | 未読 {count}    | {count} unread                  |
+| 操作・作業が失敗した                 | 失敗            | Failed                          |
+| 作業が停止した                       | 停止            | Stopped                         |
+| 作業の開始を待っている               | 待機中          | Waiting                         |
+| 作業を待つ状態に戻った               | 待機中          | Idle                            |
+| 開始したAgentが応答していない        | 応答なし        | Not responding                  |
+| Hostに接続中                         | 接続中          | Connecting                      |
+| Hostに接続済み                       | 接続済み        | Connected                       |
+| Hostに未接続                         | 未接続          | Disconnected                    |
+| 保存が済んだ                         | 保存済み        | Saved                           |
+| 作業の難しさ                         | 難易度          | Difficulty                      |
+| 難易度の段階                         | 高・中・低      | High / Medium / Low             |
+| 定義・製品のバージョン               | バージョン      | Version                         |
+| 通知の件数                           | 通知 1件        | 1 notification                  |
+| 完了の件数                           | 完了 3件        | 3 finished                      |
+| 使用トークン量                       | トークン 412k   | 412k tokens                     |
 
 ## 表記
 

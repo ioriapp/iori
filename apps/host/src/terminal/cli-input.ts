@@ -75,8 +75,13 @@ interface InputEvents {
   noteCliInput(
     session: TerminalSession,
     preserveBackgroundTasks?: boolean,
+    userInput?: boolean,
   ): void;
-  updateCliState(session: TerminalSession, state?: HookState): void;
+  updateCliState(
+    session: TerminalSession,
+    state?: HookState,
+    publishTerminalUpdate?: boolean,
+  ): void;
   saveCli(session: TerminalSession): void;
   pendingChanged(session: TerminalSession): void;
   flushInput(session: TerminalSession): Promise<void>;
@@ -259,6 +264,7 @@ export class CliInput {
       holdOnWait?: boolean;
       rawSingleLine?: boolean;
       preserveBackgroundTasks?: boolean;
+      userInput?: boolean;
     },
   ): Promise<boolean> {
     const holdOnWait = options?.holdOnWait !== false;
@@ -333,10 +339,11 @@ export class CliInput {
               automatic?.started?.reject(error);
               throw error;
             }
-            this.#events.noteCliInput(
-              runtime,
-              options?.preserveBackgroundTasks,
-            );
+            if (!options?.userInput)
+              this.#events.noteCliInput(
+                runtime,
+                options?.preserveBackgroundTasks,
+              );
             onAccepted?.();
             if (!timer) timer = setTimeout(settle, SUBMIT_NO_OUTPUT_MS);
           });
@@ -385,14 +392,24 @@ export class CliInput {
               else runtime.inputGuard.submitted();
               if (automatic && !runtime.bufferedUserInput.length)
                 runtime.automaticDeliveryActive = false;
-              this.#events.noteCliInput(
-                runtime,
-                options?.preserveBackgroundTasks,
+              const inputState = runtime.hooks?.onInput?.(
+                "\r",
+                runtime.cliStatus,
               );
-              this.#events.updateCliState(
-                runtime,
-                runtime.hooks?.onInput?.("\r", runtime.cliStatus),
-              );
+              if (options?.userInput) {
+                this.#events.updateCliState(runtime, inputState, false);
+                this.#events.noteCliInput(
+                  runtime,
+                  options.preserveBackgroundTasks,
+                  true,
+                );
+              } else {
+                this.#events.noteCliInput(
+                  runtime,
+                  options?.preserveBackgroundTasks,
+                );
+                this.#events.updateCliState(runtime, inputState);
+              }
               return true;
             });
             if (sent !== undefined) {
@@ -602,6 +619,7 @@ export class CliInput {
     runtime.delivery = (async () => {
       while (runtime.pendingLines.length && this.#readyToDeliver(runtime)) {
         const message = runtime.pendingLines[0]!;
+        this.#events.saveCli(runtime);
         if (
           !(await this.submit(
             runtime,

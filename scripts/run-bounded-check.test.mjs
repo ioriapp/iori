@@ -12,6 +12,32 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { defaultMemoryMax } from "./run-bounded-check.mjs";
+
+test("defaultMemoryMax scales parallel browser suites with machine memory", () => {
+  const gib = 1024 ** 3;
+  assert.equal(defaultMemoryMax(["node", "scripts/test.mjs"], 40 * gib), "4G");
+  assert.equal(
+    defaultMemoryMax(
+      ["node", "--test", "e2e/host/worktree.test.mjs"],
+      40 * gib,
+    ),
+    "4G",
+  );
+  for (const args of [
+    ["node", "node_modules/@playwright/test/cli.js", "test"],
+    ["node", "node_modules/playwright/cli.js"],
+    ["node", "verification/web/run.mjs"],
+    ["node", "verification/client/run.mjs"],
+    ["bash", "scripts/ci.sh"],
+    ["node", "scripts/release/acceptance.mjs"],
+  ]) {
+    const label = args.join(" ");
+    assert.equal(defaultMemoryMax(args, 8 * gib), "4G", label);
+    assert.equal(defaultMemoryMax(args, 30 * gib), "10G", label);
+    assert.equal(defaultMemoryMax(args, 40 * gib), "12G", label);
+  }
+});
 
 test(
   "依存の導入前と Terminal デーモンのビルド前は残った検証の回収を保留する",

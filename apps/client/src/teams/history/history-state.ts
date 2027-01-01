@@ -194,13 +194,28 @@ export async function loadHistory(
   const decisions = new Map(
     data.participants.map((p) => [p.childId, p.decision]),
   );
+  const hasTaskDecision =
+    data.task.decision !== undefined ||
+    entries.some((entry) => entry.kind === "decision");
+  const respondedChildren = new Set(
+    entries
+      .filter((entry) => entry.kind === "report" || entry.kind === "question")
+      .map((entry) => entry.childId),
+  );
   return {
     task: data.task,
-    entries: entries.map((entry) =>
-      entry.kind === "decision"
-        ? { ...entry, decision: decisions.get(entry.childId) }
-        : entry,
-    ),
+    entries: entries.map((entry) => {
+      if (entry.kind === "decision")
+        return { ...entry, decision: decisions.get(entry.childId) };
+      if (
+        (entry.kind === "delegated" || entry.kind === "handoff") &&
+        entry.deliveryStatus === "cancelled" &&
+        (hasTaskDecision || respondedChildren.has(entry.childId))
+      ) {
+        return { ...entry, deliveryStatus: undefined };
+      }
+      return entry;
+    }),
     participants: data.participants,
     finalScreenChildId:
       data.finalScreenChildId ?? childId ?? data.participants.at(-1)?.childId,

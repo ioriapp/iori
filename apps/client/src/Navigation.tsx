@@ -8,10 +8,11 @@ import { ItemButton } from "./components/ui/item-button.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Archive,
+  ArrowDown,
+  ArrowUp,
   Bot,
   CircleDot,
   Folder,
-  ArrowUp,
   ListFilter,
   MoreHorizontal,
   Plus,
@@ -42,6 +43,12 @@ import { SettingsUpdateMark } from "./updates/UpdateSettings.tsx";
 import { hasWindowChrome } from "./native.ts";
 import { Button } from "./components/ui/button.tsx";
 import { Input } from "./components/ui/input.tsx";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "./components/ui/popover.tsx";
+import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group.tsx";
 import {
   Collapsible,
   CollapsibleChevron,
@@ -88,6 +95,15 @@ import {
   WorktreeItem,
   WorktreeMenu,
 } from "./navigation/WorktreeItem.tsx";
+import { StatusListView } from "./navigation/StatusListView.tsx";
+import {
+  buildRecentConversations,
+  readExpandedTeamChildren,
+  readSidebarGroupMode,
+  writeExpandedTeamChildren,
+  writeSidebarGroupMode,
+  type SidebarGroupMode,
+} from "./navigation/status-view-model.ts";
 
 export { worktreesOf, type SidebarFolder };
 
@@ -138,6 +154,10 @@ export function Navigation({
   listScrollTop,
   mobileUsage,
   mobileAttention,
+  pcAttention,
+  attentionOpen = false,
+  attentionHasRows = false,
+  onAttentionOpenChange,
   teamsHostKey,
   onTeams,
   issueRepositories,
@@ -188,6 +208,62 @@ export function Navigation({
   const scroll = useRef<HTMLDivElement>(null);
   const attention = useRef<HTMLDivElement>(null);
   const [attentionOffscreen, setAttentionOffscreen] = useState(false);
+  const [unreadOffscreen, setUnreadOffscreen] = useState({
+    above: 0,
+    below: 0,
+  });
+  const measureUnreadOffscreen = () => {
+    const container = scroll.current;
+    if (!container) {
+      setUnreadOffscreen((current) =>
+        current.above === 0 && current.below === 0
+          ? current
+          : { above: 0, below: 0 },
+      );
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    let above = 0;
+    let below = 0;
+    for (const el of container.querySelectorAll<HTMLElement>(
+      '[data-iori-unread="true"]',
+    )) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) continue;
+      if (rect.bottom <= containerRect.top + 1) above++;
+      else if (rect.top >= containerRect.bottom - 1) below++;
+    }
+    setUnreadOffscreen((current) =>
+      current.above === above && current.below === below
+        ? current
+        : { above, below },
+    );
+  };
+  const scrollToUnread = (direction: "above" | "below") => {
+    const container = scroll.current;
+    if (!container) return;
+    const containerRect = container.getBoundingClientRect();
+    const candidates: HTMLElement[] = [];
+    for (const el of container.querySelectorAll<HTMLElement>(
+      '[data-iori-unread="true"]',
+    )) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) continue;
+      if (direction === "above" && rect.bottom <= containerRect.top + 1)
+        candidates.push(el);
+      else if (direction === "below" && rect.top >= containerRect.bottom - 1)
+        candidates.push(el);
+    }
+    const target =
+      direction === "above" ? candidates[candidates.length - 1] : candidates[0];
+    if (!target) return;
+    target.scrollIntoView({
+      block: "nearest",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+  };
   const hasAttention = mobileListVisible && attentionCount > 0;
   useLayoutEffect(() => {
     if (mobileListVisible && scroll.current)
@@ -254,12 +330,35 @@ export function Navigation({
   );
   const [query, setQuery] = useState("");
   const [activeOnly, setActiveOnly] = useState(false);
+  const [groupMode, setGroupMode] =
+    useState<SidebarGroupMode>(readSidebarGroupMode);
+  const [expandedChildren, setExpandedChildren] = useState<Set<string>>(
+    readExpandedTeamChildren,
+  );
   const [expandedArchiveRepos, setExpandedArchiveRepos] = useState<Set<string>>(
     () => new Set(),
   );
   const [filterCollapsed, setFilterCollapsed] = useState<Set<string>>(
     new Set(),
   );
+  const changeGroupMode = (mode: SidebarGroupMode) => {
+    setGroupMode(mode);
+    writeSidebarGroupMode(mode);
+    if (scroll.current) scroll.current.scrollTop = 0;
+  };
+  const toggleConversationChildren = (
+    conversationKey: string,
+    expanded: boolean,
+  ) => {
+    setExpandedChildren((current) => {
+      if (current.has(conversationKey) === expanded) return current;
+      const next = new Set(current);
+      if (expanded) next.add(conversationKey);
+      else next.delete(conversationKey);
+      writeExpandedTeamChildren(next);
+      return next;
+    });
+  };
   const needle = query.trim().toLocaleLowerCase();
   const forceOpen = !isMobile && Boolean(activeOnly || needle);
   const mobileFilter = isMobile && Boolean(activeOnly || needle);
@@ -361,6 +460,43 @@ export function Navigation({
     onArchivedChange,
   ]);
 
+  useEffect(() => {
+    if (isMobile && !mobileListVisible) {
+      setUnreadOffscreen((current) =>
+        current.above === 0 && current.below === 0
+          ? current
+          : { above: 0, below: 0 },
+      );
+      return;
+    }
+    const container = scroll.current;
+    if (!container) return;
+    measureUnreadOffscreen();
+    const mutationObserver =
+      typeof MutationObserver !== "undefined"
+        ? new MutationObserver(measureUnreadOffscreen)
+        : undefined;
+    mutationObserver?.observe(container, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["data-iori-unread", "data-state"],
+    });
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(measureUnreadOffscreen)
+        : undefined;
+    resizeObserver?.observe(container);
+    container.addEventListener("animationend", measureUnreadOffscreen);
+    container.addEventListener("transitionend", measureUnreadOffscreen);
+    return () => {
+      mutationObserver?.disconnect();
+      resizeObserver?.disconnect();
+      container.removeEventListener("animationend", measureUnreadOffscreen);
+      container.removeEventListener("transitionend", measureUnreadOffscreen);
+    };
+  }, [isMobile, mobileListVisible, sidebarOpen, groupMode, query, activeOnly]);
+
   if (isMobile && !mobileListVisible) return null;
   const matching = (value: string) =>
     value.toLocaleLowerCase().includes(needle);
@@ -439,6 +575,7 @@ export function Navigation({
         }
         childRows={getChildRows(host.publicKey, item.path)}
         sessions={sessionsFor(host.publicKey, item.path)}
+        activeOnly={activeOnly}
         numberedTitles={numberedTitlesByHost[host.publicKey]}
         activeTerminalId={activeTerminalId}
         activeBoardConversation={activeBoardConversation}
@@ -454,6 +591,9 @@ export function Navigation({
         onToggleArchive={() => toggleArchive(orgKey)}
         onCreate={onCreate}
         onOpenBoard={onOpenBoard}
+        expandedChildren={expandedChildren}
+        onToggleChildren={toggleConversationChildren}
+        forceExpandChildren={Boolean(needle)}
         onNewTab={onNewTab}
         onOpenCi={onOpenCi}
         onDragView={onDragView}
@@ -476,6 +616,10 @@ export function Navigation({
     folder: FolderHistoryItem,
     items: Worktree[],
   ) => {
+    const selectedTab = {
+      terminalId: activeTerminalId,
+      boardConversation: activeBoardConversation,
+    };
     const filteredByQuery = isMobile
       ? items.filter((item) => {
           const pr =
@@ -497,8 +641,9 @@ export function Navigation({
             activeOnly,
             needle,
             pathMatches,
+            selectedTab,
           );
-          if (filtered.active) activeCount++;
+          activeCount += filtered.activeCount;
           mobileRows.set(item, filtered);
           return filtered.sessions.length > 0 || (!activeOnly && pathMatches);
         })
@@ -513,7 +658,20 @@ export function Navigation({
               needle,
             }),
           )
-        : items;
+        : activeOnly
+          ? items.map((item) => {
+              const filtered = mobileWorktreeRows(
+                sessionsFor(host.publicKey, item.path),
+                getChildRows(host.publicKey, item.path).children,
+                true,
+                "",
+                false,
+                selectedTab,
+              );
+              mobileRows.set(item, filtered);
+              return item;
+            })
+          : items;
     return partitionWorktrees(filteredByQuery, {
       hostKey: host.publicKey,
       workspacePath: folder.workspacePath,
@@ -527,7 +685,6 @@ export function Navigation({
           ? selected.worktreePath
           : undefined,
       isActive: (item) =>
-        mobileRows.get(item)?.active ??
         isWorktreeActive(
           sessionsFor(host.publicKey, item.path),
           getChildRows(host.publicKey, item.path).children,
@@ -627,7 +784,7 @@ export function Navigation({
                 <CollapsibleTrigger asChild>
                   <SortableRowButton
                     sortable={!needle && !activeOnly}
-                    className="nav-repository-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation gap-1 pl-0 pr-1.5 py-0.5 hover:bg-transparent data-open:hover:bg-transparent text-sm font-semibold tracking-[-0.01em] text-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
+                    className="nav-repository-button h-auto min-h-6.5 min-w-0 flex-1 touch-manipulation gap-1 pl-0 pr-1.5 py-0.5 hover:bg-transparent data-open:hover:bg-transparent text-sm font-semibold tracking-[-0.01em] text-foreground disabled:opacity-100 aria-disabled:opacity-100 mobile:min-h-touch pointer-coarse:min-h-touch"
                     data-iori-repository-path={folder.workspacePath}
                     data-iori-workspace-path={folder.workspacePath}
                     title={folder.workspacePath}
@@ -792,12 +949,19 @@ export function Navigation({
             <CollapsibleTrigger asChild>
               <SortableRowButton
                 sortable={!needle && !activeOnly}
-                className="nav-host-title flex h-auto min-h-6 min-w-0 flex-1 touch-manipulation items-center gap-1.5 px-1 py-1 text-xs font-medium tracking-[0.005em] text-muted-foreground mobile:min-h-touch pointer-coarse:min-h-touch"
+                className="nav-host-title flex h-auto min-h-6 min-w-0 flex-1 touch-manipulation items-center gap-1.5 px-1 py-1 text-xs font-medium tracking-[0.005em] text-muted-foreground disabled:opacity-100 aria-disabled:opacity-100 mobile:min-h-touch pointer-coarse:min-h-touch"
                 disabled={forceOpen}
                 data-iori-host-key={host.publicKey}
                 title={host.hostName}
               >
-                <CollapsibleChevron open={open} />
+                <span
+                  className={cn(
+                    "inline-flex shrink-0",
+                    forceOpen && "opacity-45",
+                  )}
+                >
+                  <CollapsibleChevron open={open} />
+                </span>
                 <MiddleEllipsis
                   text={host.hostName}
                   className="nav-host-name min-w-0 flex-1 overflow-hidden tracking-normal whitespace-nowrap"
@@ -915,21 +1079,76 @@ export function Navigation({
     isMobile || window.matchMedia("(pointer: coarse)").matches
       ? t("Quick Open")
       : `${t("Quick Open")} (${isMac ? "Cmd+Shift+K" : "Ctrl+Shift+K"})`;
-  const renderedHosts = hosts.map(hostSection);
-  const filterEmpty = isMobile
-    ? mobileFilter && !renderedHosts.some(Boolean)
-    : !dataNotices.length && !visibleWorktreeCount && (activeOnly || needle);
+  const isRecentView = groupMode === "recent";
+  const renderedHosts = isRecentView ? [] : hosts.map(hostSection);
+  const recentView = isRecentView
+    ? buildRecentConversations({
+        hosts,
+        connectedHosts,
+        folders,
+        worktreesOf,
+        sessionsFor,
+        childrenFor: (hostKey, path) => getChildRows(hostKey, path).children,
+        numberedTitlesByHost,
+        forgeStatuses,
+        showForgeStatus,
+        needle,
+        activeOnly: isMobile ? activeOnly : activeOnly && !needle,
+        activeTerminalId,
+        activeBoardConversation,
+        isChildWorktree,
+      })
+    : undefined;
+  if (recentView) activeCount = recentView.activeCount;
+  const filterEmpty = isRecentView
+    ? recentView!.items.length === 0 &&
+      (Boolean(needle) || activeOnly) &&
+      (isMobile || !dataNotices.length)
+    : isMobile
+      ? mobileFilter && !renderedHosts.some(Boolean)
+      : !dataNotices.length && !visibleWorktreeCount && (activeOnly || needle);
   const attentionReady = dataNotices.every(
     ({ source }) => source === "folders",
   );
 
   const showActiveCount =
     isMobile && (activeCount > 0 || dataNotices.length === 0);
+  const groupToggle = (
+    <ToggleGroup
+      type="single"
+      variant="outline"
+      size="sm"
+      spacing={0}
+      value={groupMode}
+      onValueChange={(value) => {
+        if (value === "workspace" || value === "recent") changeGroupMode(value);
+      }}
+      aria-label={t("Group")}
+      className="min-w-0 shrink-0"
+    >
+      <ToggleGroupItem
+        value="workspace"
+        title={t("Group by workspace")}
+        data-iori-action="sidebar-group-workspace"
+        className="min-w-0 px-2 text-xs mobile:min-h-touch pointer-coarse:min-h-touch"
+      >
+        <span className="truncate">{t("Workspace")}</span>
+      </ToggleGroupItem>
+      <ToggleGroupItem
+        value="recent"
+        title={t("Sort by recent input")}
+        data-iori-action="sidebar-group-recent"
+        className="min-w-0 px-2 text-xs mobile:min-h-touch pointer-coarse:min-h-touch"
+      >
+        <span className="truncate">{t("sidebar.recent")}</span>
+      </ToggleGroupItem>
+    </ToggleGroup>
+  );
   const filterButton = (
     <Button
       type="button"
       variant="ghost"
-      size={isMobile ? "default" : "icon"}
+      size={isMobile ? "default" : "xs"}
       aria-pressed={activeOnly}
       aria-label={
         showActiveCount
@@ -939,23 +1158,23 @@ export function Navigation({
       title={t("Active only")}
       data-iori-action="sidebar-active-filter"
       className={cn(
-        "shrink-0 rounded-md transition-colors",
-        isMobile && "px-2",
+        "shrink-0 rounded-md px-2 text-xs transition-colors mobile:min-h-touch pointer-coarse:min-h-touch",
         activeOnly
           ? "bg-sidebar-primary text-sidebar-primary-foreground hover:bg-sidebar-primary/90 hover:text-sidebar-primary-foreground"
-          : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+          : "border border-input text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
       )}
       onClick={() => changeFilter(query, !activeOnly)}
     >
-      <ListFilter className="size-3.5" aria-hidden="true" />
-      {isMobile && (
-        <>
-          {t("Active only")}{" "}
-          {showActiveCount && (
+      <ListFilter className="size-3 shrink-0" aria-hidden="true" />
+      <span className="truncate">
+        {t("Active only")}
+        {showActiveCount && (
+          <>
+            {" "}
             <span className="tabular-nums">{activeCount}</span>
-          )}
-        </>
-      )}
+          </>
+        )}
+      </span>
     </Button>
   );
   const addHost = onRegisterNewHost && (
@@ -1027,7 +1246,7 @@ export function Navigation({
               onChange={(event) => changeFilter(event.target.value, activeOnly)}
             />
           </div>
-          {isMobile ? mobileUsage : filterButton}
+          {isMobile && mobileUsage}
           <Button
             type="button"
             variant="ghost"
@@ -1045,31 +1264,30 @@ export function Navigation({
             )}
           </Button>
         </div>
-        {isMobile && (
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-1">
-            {filterButton}
-            {hasAttention && attentionOffscreen && (
-              <Button
-                type="button"
-                variant="outline"
-                className="border-status-waiting-border bg-status-waiting-bg px-2 text-status-waiting-text"
-                onClick={() =>
-                  scroll.current?.scrollTo({
-                    top: 0,
-                    behavior: window.matchMedia(
-                      "(prefers-reduced-motion: reduce)",
-                    ).matches
-                      ? "instant"
-                      : "smooth",
-                  })
-                }
-              >
-                {t("Attention")} {attentionCount}
-                <ArrowUp className="size-3.5" aria-hidden="true" />
-              </Button>
-            )}
-          </div>
-        )}
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {groupToggle}
+          {filterButton}
+          {isMobile && hasAttention && attentionOffscreen && (
+            <Button
+              type="button"
+              variant="outline"
+              className="ml-auto border-status-waiting-border bg-status-waiting-bg px-2 text-status-waiting-text"
+              onClick={() =>
+                scroll.current?.scrollTo({
+                  top: 0,
+                  behavior: window.matchMedia(
+                    "(prefers-reduced-motion: reduce)",
+                  ).matches
+                    ? "instant"
+                    : "smooth",
+                })
+              }
+            >
+              {t("Attention")} {attentionCount}
+              <ArrowUp className="size-3.5" aria-hidden="true" />
+            </Button>
+          )}
+        </div>
         {needle && !isMobile && (
           <p role="status" className="mx-2 my-1 text-xs text-muted-foreground">
             {t("“Active only” does not apply while searching.")}
@@ -1078,93 +1296,210 @@ export function Navigation({
         {!isMobile && (
           <SidebarMenu className="gap-0">
             <SidebarMenuItem>
-              <SidebarMenuButton
-                className={cn(
-                  "nav-pending flex h-auto min-h-8 items-center gap-2 rounded-md border border-transparent px-2 py-1 text-sm font-medium mobile:min-h-touch pointer-coarse:min-h-touch",
-                  attentionCount > 0 &&
-                    "border-status-waiting-border bg-status-waiting-bg/50 text-foreground",
-                )}
-                data-iori-action="attention-open"
-                data-iori-attention-count={attentionCount}
-                onClick={onAttention}
-                disabled={attentionCount === 0}
-              >
-                <StatusDot state="waiting" t={t} label={t("Attention")} />
-                <span>{t("Attention")}</span>
-                {(attentionReady || attentionCount > 0) && (
-                  <span className="nav-count ml-auto text-xs tabular-nums text-muted-foreground">
-                    {attentionCount}
-                  </span>
-                )}
-              </SidebarMenuButton>
+              {pcAttention && onAttentionOpenChange ? (
+                <Popover
+                  open={attentionOpen}
+                  onOpenChange={onAttentionOpenChange}
+                >
+                  <PopoverTrigger asChild>
+                    <SidebarMenuButton
+                      className={cn(
+                        "nav-pending flex h-auto min-h-8 items-center gap-2 rounded-md border border-transparent px-2 py-1 text-sm font-medium mobile:min-h-touch pointer-coarse:min-h-touch",
+                        attentionCount > 0 &&
+                          "border-status-waiting-border bg-status-waiting-bg/50 text-foreground",
+                      )}
+                      data-iori-action="attention-open"
+                      data-iori-attention-count={attentionCount}
+                      disabled={
+                        attentionCount === 0 &&
+                        !attentionOpen &&
+                        !attentionHasRows
+                      }
+                    >
+                      <StatusDot state="waiting" t={t} label={t("Attention")} />
+                      <span>{t("Attention")}</span>
+                      {(attentionReady || attentionCount > 0) && (
+                        <span className="nav-count ml-auto text-xs tabular-nums text-muted-foreground">
+                          {attentionCount}
+                        </span>
+                      )}
+                    </SidebarMenuButton>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    side="right"
+                    align="start"
+                    sideOffset={8}
+                    className="w-90 max-w-[calc(100vw-1.5rem)] p-0 py-2"
+                  >
+                    {pcAttention}
+                  </PopoverContent>
+                </Popover>
+              ) : (
+                <SidebarMenuButton
+                  className={cn(
+                    "nav-pending flex h-auto min-h-8 items-center gap-2 rounded-md border border-transparent px-2 py-1 text-sm font-medium mobile:min-h-touch pointer-coarse:min-h-touch",
+                    attentionCount > 0 &&
+                      "border-status-waiting-border bg-status-waiting-bg/50 text-foreground",
+                  )}
+                  data-iori-action="attention-open"
+                  data-iori-attention-count={attentionCount}
+                  onClick={onAttention}
+                  disabled={attentionCount === 0}
+                >
+                  <StatusDot state="waiting" t={t} label={t("Attention")} />
+                  <span>{t("Attention")}</span>
+                  {(attentionReady || attentionCount > 0) && (
+                    <span className="nav-count ml-auto text-xs tabular-nums text-muted-foreground">
+                      {attentionCount}
+                    </span>
+                  )}
+                </SidebarMenuButton>
+              )}
             </SidebarMenuItem>
           </SidebarMenu>
         )}
       </SidebarHeader>
 
       <SidebarContent className="gap-0 overflow-hidden">
-        <div
-          ref={scroll}
-          onScroll={
-            isMobile
-              ? (event) => {
-                  listScrollTop.current = event.currentTarget.scrollTop;
-                }
-              : undefined
-          }
-          className="navigation-scroll flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pr-1.5 mobile:pr-0"
-        >
-          {isMobile && (
-            <div ref={attention} className="shrink-0 empty:hidden">
-              {mobileAttention}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {unreadOffscreen.above > 0 && (
+            <div className="pointer-events-none absolute inset-x-0 top-1.5 z-(--z-sticky) flex justify-center">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                data-iori-action="sidebar-unread-above"
+                aria-label={t("{count} unread above").replace(
+                  "{count}",
+                  String(unreadOffscreen.above),
+                )}
+                onClick={() => scrollToUnread("above")}
+                // eslint-disable-next-line shadcn/no-restyle -- Floating unread jump pill overlays the sidebar scroll area.
+                className="pointer-events-auto gap-1.5 rounded-full bg-popover/95 px-2.5 text-xs font-medium text-foreground shadow-md backdrop-blur-xs hover:bg-accent tabular-nums"
+              >
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 shrink-0 rounded-full bg-status-unread"
+                />
+                <ArrowUp className="size-3 shrink-0" aria-hidden="true" />
+                <span className="whitespace-nowrap">
+                  {t("{count} unread").replace(
+                    "{count}",
+                    String(unreadOffscreen.above),
+                  )}
+                </span>
+              </Button>
             </div>
           )}
-          {removeError && (
-            <p
-              className="nav-inline-error mx-3 my-1 text-xs text-status-failed-text"
-              role="alert"
-            >
-              {t(removeError)}
-            </p>
-          )}
-          <SidebarMenu className="gap-0 pb-2">
-            {!isMobile && addHost}
-            <SidebarSort
-              ids={hosts.map((host) => host.publicKey)}
-              disabled={Boolean(needle) || activeOnly}
-              t={t}
-              onReorder={onReorderHosts}
-            >
-              {renderedHosts}
-            </SidebarSort>
-            {(filterEmpty || mobileFilter) && (
-              <li
-                className="mt-4 flex flex-col items-start gap-2.5 px-3 py-2"
-                data-iori-part={
-                  filterEmpty ? "sidebar-filter-empty" : undefined
-                }
-              >
-                {filterEmpty && (
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    {needle || isMobile
-                      ? t("No matches")
-                      : t("No active folders or worktrees.")}
-                  </p>
-                )}
-                {(mobileFilter || (activeOnly && !needle)) && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    data-iori-action="sidebar-clear-active-filter"
-                    onClick={() => changeFilter("", false)}
-                  >
-                    {t("Clear filter")}
-                  </Button>
-                )}
-              </li>
+          <div
+            ref={scroll}
+            onScroll={(event) => {
+              if (isMobile)
+                listScrollTop.current = event.currentTarget.scrollTop;
+              measureUnreadOffscreen();
+            }}
+            className="navigation-scroll flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto pr-1.5 mobile:pr-0"
+          >
+            {isMobile && (
+              <div ref={attention} className="shrink-0 empty:hidden">
+                {mobileAttention}
+              </div>
             )}
-            {isMobile && addHost}
-          </SidebarMenu>
+            {removeError && (
+              <p
+                className="nav-inline-error mx-3 my-1 text-xs text-status-failed-text"
+                role="alert"
+              >
+                {t(removeError)}
+              </p>
+            )}
+            <SidebarMenu className="gap-0 pb-2">
+              {!isMobile && addHost}
+              {isRecentView ? (
+                <>
+                  {dataNotices.length > 0 && (
+                    <li className="mx-3 mb-2 empty:hidden">
+                      <HostDataNotices notices={dataNotices} showName t={t} />
+                    </li>
+                  )}
+                  <StatusListView
+                    items={recentView!.items}
+                    now={now}
+                    isMobile={isMobile}
+                    t={t}
+                    onOpenTerminal={onOpenTerminal}
+                    onCloseTerminal={onCloseTerminal}
+                    onOpenCi={onOpenCi}
+                  />
+                </>
+              ) : (
+                <SidebarSort
+                  ids={hosts.map((host) => host.publicKey)}
+                  disabled={Boolean(needle) || activeOnly}
+                  t={t}
+                  onReorder={onReorderHosts}
+                >
+                  {renderedHosts}
+                </SidebarSort>
+              )}
+              {(filterEmpty || mobileFilter) && (
+                <li
+                  className="mt-4 flex flex-col items-start gap-2.5 px-3 py-2"
+                  data-iori-part={
+                    filterEmpty ? "sidebar-filter-empty" : undefined
+                  }
+                >
+                  {filterEmpty && (
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      {needle || isMobile
+                        ? t("No matches")
+                        : t("No active folders or worktrees.")}
+                    </p>
+                  )}
+                  {(mobileFilter || (activeOnly && !needle)) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      data-iori-action="sidebar-clear-active-filter"
+                      onClick={() => changeFilter("", false)}
+                    >
+                      {t("Clear filter")}
+                    </Button>
+                  )}
+                </li>
+              )}
+              {isMobile && addHost}
+            </SidebarMenu>
+          </div>
+          {unreadOffscreen.below > 0 && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-1.5 z-(--z-sticky) flex justify-center">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                data-iori-action="sidebar-unread-below"
+                aria-label={t("{count} unread below").replace(
+                  "{count}",
+                  String(unreadOffscreen.below),
+                )}
+                onClick={() => scrollToUnread("below")}
+                // eslint-disable-next-line shadcn/no-restyle -- Floating unread jump pill overlays the sidebar scroll area.
+                className="pointer-events-auto gap-1.5 rounded-full bg-popover/95 px-2.5 text-xs font-medium text-foreground shadow-md backdrop-blur-xs hover:bg-accent tabular-nums"
+              >
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 shrink-0 rounded-full bg-status-unread"
+                />
+                <ArrowDown className="size-3 shrink-0" aria-hidden="true" />
+                <span className="whitespace-nowrap">
+                  {t("{count} unread").replace(
+                    "{count}",
+                    String(unreadOffscreen.below),
+                  )}
+                </span>
+              </Button>
+            </div>
+          )}
         </div>
       </SidebarContent>
 

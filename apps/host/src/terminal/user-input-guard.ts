@@ -149,6 +149,7 @@ export class UserInputGuard {
   #emptyBaseline?: Baseline;
   generation = 0;
   #submission?: number;
+  lastInputSubmitted = false;
 
   get userTyping() {
     return this.#typing !== undefined;
@@ -189,6 +190,7 @@ export class UserInputGuard {
   }
 
   input(data: string, before?: DaemonScreenState, cols?: number): boolean {
+    this.lastInputSubmitted = false;
     const pressed = pressedKeys(data);
     if (!pressed) return false;
     this.generation++;
@@ -222,6 +224,7 @@ export class UserInputGuard {
       if (plain === "\r") {
         this.clear();
         submitted = true;
+        this.lastInputSubmitted = true;
       } else if (width !== 0) {
         if (match.index === 0 && initial) this.#emptyBaseline = initial;
         if (width === undefined) this.#typedColumns = undefined;

@@ -38,12 +38,14 @@ import {
   plainKey,
   isInterruptKey,
   isUserKey,
+  isApprovalAnswer,
   pressedKeys,
 } from "./user-input-guard.ts";
 import { CliRepeatedOutputMonitor } from "./cli-repeated-output-monitor.ts";
 import { CliStallMonitor } from "./cli-stall-monitor.ts";
 import type { TeamInputKey } from "../teams/commands.ts";
 import { trustTeamWorkspace } from "../teams/workspace-trust.ts";
+import { teamPlanSummary } from "../teams/plan.ts";
 import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { realpath, stat, mkdir, open, rm } from "node:fs/promises";
@@ -139,9 +141,18 @@ import { cliDefinitions, withCurrentCliIcon } from "../cli/definitions.ts";
 import { osc7501Fields } from "../cli/osc7501.ts";
 import type { CliRegistry } from "../cli/registry.ts";
 import { readCommonHook } from "../cli/common-hook.ts";
+import {
+  conversationTitle,
+  isGenericTitle,
+  userPromptFromHook,
+} from "../cli/title.ts";
 export type RuntimeCli = Pick<
   CliRegistry,
-  "launch" | "refreshUsage" | "resolveUsageTargetFor" | "resumeWithTeamPrompt"
+  | "launch"
+  | "refreshUsage"
+  | "resolveUsageTargetFor"
+  | "resumeWithTeamPrompt"
+  | "sessionTitle"
 >;
 import {
   withCommandPath,
@@ -165,7 +176,28 @@ const CLI_WAIT_PRESENTATION_MS = 1_000;
 // CLI drew its screen in one chunk (23–25ms). No startup output gaps preceded
 // readiness in those samples. Allow 300ms of quiet for CLIs without a signal.
 const INITIAL_INPUT_QUIET_MS = 300;
+const PROMPT_TITLE_READ_BYTES = 16 * 1024;
 const RESTART_SEPARATOR_TEXT = "Host の再起動で前の shell は終了しました";
+
+async function readTextHead(
+  path: string | undefined,
+): Promise<string | undefined> {
+  if (!path) return undefined;
+  try {
+    const file = await open(path, "r");
+    try {
+      const info = await file.stat();
+      if (!info.isFile()) return undefined;
+      const buffer = Buffer.alloc(Math.min(info.size, PROMPT_TITLE_READ_BYTES));
+      const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+      return buffer.subarray(0, bytesRead).toString("utf8");
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
 
 type FrameReader = () => Promise<unknown | undefined>;
 type Publish = (event: Event) => void;
@@ -457,8 +489,10 @@ export class TerminalRuntime {
   );
   readonly #input = new CliInput({
     stopping: () => this.#stopping,
-    noteCliInput: (session, preserve) => this.#noteCliInput(session, preserve),
-    updateCliState: (session, state) => this.#updateCliState(session, state),
+    noteCliInput: (session, preserve, userInput) =>
+      this.#noteCliInput(session, preserve, userInput),
+    updateCliState: (session, state, publish) =>
+      this.#updateCliState(session, state, publish),
     saveCli: (session) => this.#saveCli(session),
     pendingChanged: (session) => this.#pendingChanged(session),
     notifyAvailable: (session) => {
@@ -871,6 +905,7 @@ export class TerminalRuntime {
         marker: runtime.cliMarker,
         observedModel: runtime.observedModel,
         userInputSinceActivity: runtime.userInputSinceActivity,
+        lastUserInputAt: runtime.lastUserInputAt,
         ready: runtime.cliReady,
         shellReady: runtime.shellReady,
         status: runtime.cliStatus,
@@ -943,6 +978,7 @@ export class TerminalRuntime {
       runtime.cliMarker = state?.marker;
       runtime.observedModel = state?.observedModel;
       runtime.userInputSinceActivity = state?.userInputSinceActivity;
+      runtime.lastUserInputAt = state?.lastUserInputAt;
       runtime.cli = saved && !saved.resumePending ? saved.cli : undefined;
       runtime.hooks = saved?.observed
         ? cliDefinitions.find((d) => d.id === saved.cli.id)?.hooks
@@ -1089,14 +1125,24 @@ export class TerminalRuntime {
   }
 
   #markSeen(runtime: TerminalSession): boolean {
+    const status = runtime.cliStatus;
     if (
       runtime.stopped ||
       this.#store.isPreviousParent(runtime.record.id) ||
-      runtime.cliStatus?.state !== "done" ||
-      runtime.cliStatus.outcome === "failure"
+      status?.state !== "done"
     )
       return false;
-    const backgroundTasks = runtime.cliStatus.backgroundTasks;
+    if (status.outcome === "failure") {
+      if (status.seen !== false) return false;
+      runtime.cliStatus = { ...status, seen: true };
+      this.#saveCli(runtime);
+      this.#publish({
+        type: "terminal.updated",
+        terminal: this.#summary(runtime.record),
+      });
+      return true;
+    }
+    const backgroundTasks = status.backgroundTasks;
     runtime.cliStatus = {
       state: "idle",
       since: Date.now(),
@@ -1384,6 +1430,7 @@ export class TerminalRuntime {
       };
       try {
         let initial: string | undefined;
+        let initialTitleText: string | undefined;
         let teamFilesDirectory: string | undefined;
         let commandDirectory: string | undefined;
         if (cliId && !teamOptions) {
@@ -1395,12 +1442,15 @@ export class TerminalRuntime {
           commandDirectory = route.IORI_COMMAND_DIRECTORY;
           teamFilesDirectory = route.IORI_TEAM_FILES_DIRECTORY!;
           if (execution) {
+            initialTitleText = await readTextHead(execution.instructionFile);
             const instruction = await copyDeliveryFile(
               execution.instructionFile,
               teamFilesDirectory,
             );
             initial = `Read ${instruction} and follow its instructions.`;
           }
+          if (!initialTitleText && setup?.automation)
+            initialTitleText = setup.automation.instruction;
         }
         if (teamOptions)
           teamOptions.team.trustWorkspace = await trustTeamWorkspace(
@@ -1457,6 +1507,7 @@ export class TerminalRuntime {
           numberOnCreate: !teamOptions?.role && !teamOptions?.handoff,
         });
         if (runCommand) this.#store.saveTerminalCommand(record.id, runCommand);
+        let launchTitleApplied = false;
         if (launch) {
           this.#store.setTerminalCli(record.id, {
             cli: launch.cli,
@@ -1466,11 +1517,17 @@ export class TerminalRuntime {
             ...(execution ? { candidate: execution.candidate } : {}),
           });
           runtime.cli = launch.cli;
+          runtime.lastUserInputAt = record.createdAt;
           runtime.officialNotifyMode = launch.officialNotifyMode;
           if (launch.officialNotifyMode === "poll")
             runtime.officialNotifySessionId = launch.session?.id;
           runtime.hooks = launch.hooks;
           runtime.record.title = launch.cli.name;
+          this.#saveCli(runtime);
+          const titleCandidate =
+            launch.sessionTitle ?? (teamOptions ? undefined : initialTitleText);
+          if (titleCandidate)
+            launchTitleApplied = this.#applyAutoTitle(runtime, titleCandidate);
           try {
             this.#store.putTerminalSummary(runtime.record);
           } catch {
@@ -1496,11 +1553,17 @@ export class TerminalRuntime {
             setup ? undefined : launch?.env,
           ),
         );
-        if (!teamOptions?.handoff)
+        if (!teamOptions?.handoff) {
           this.#publish({
             type: "terminal.created",
             terminal: this.#summary(record),
           });
+          if (launchTitleApplied)
+            this.#publish({
+              type: "terminal.updated",
+              terminal: this.#summary(record),
+            });
+        }
       } catch {
         const session = this.#runtimes.get(record.id);
         if (session) {
@@ -1600,6 +1663,8 @@ export class TerminalRuntime {
           }
           return failed("internal_error");
         }
+        if (setup.automation?.instruction)
+          this.#applyAutoTitle(runtime, setup.automation.instruction);
         if (setup.automation) {
           this.#store.recordAutomationSetup(setup.automation.runId);
           this.#publish({ type: "automation.changed" });
@@ -1736,6 +1801,7 @@ export class TerminalRuntime {
         );
         if (!(await this.#resumeProcess(runtime, saved, shell, launch, args)))
           return failed("invalid_request");
+        this.#scheduleSessionTitle(runtime);
         const result = { terminal: this.#summary(runtime.record) };
         this.#store.saveTerminalOperationResult(context, result);
         this.#publish({ type: "terminal.updated", terminal: result.terminal });
@@ -1822,6 +1888,8 @@ export class TerminalRuntime {
       }
       throw error;
     }
+    this.#advanceLastUserInputAt(runtime);
+    this.#saveCli(runtime);
     if (runtime.teamOptions && !runtime.teamOptions.role)
       this.onCliResumed?.(id);
     return true;
@@ -2198,6 +2266,85 @@ export class TerminalRuntime {
       : Boolean(this.#store.teamConversationByTerminal(runtime.record.id));
   }
 
+  #canAutoTitle(runtime: TerminalSession): boolean {
+    if (!runtime.cli || runtime.teamOptions || runtime.teamChild) return false;
+    const id = runtime.record.id;
+    return !(
+      this.#store.teamConversationByTerminal(id) ||
+      this.#store.teamChildIdentityByTerminal(id) ||
+      this.#store.terminalCommand(id)
+    );
+  }
+
+  #applyAutoTitle(runtime: TerminalSession, candidate: string): boolean {
+    if (!candidate || !this.#canAutoTitle(runtime)) return false;
+    const cli = runtime.cli!;
+    const shell = resolveShell(this.#shells, runtime.record.shell);
+    const next = conversationTitle(runtime.record.title, candidate, {
+      fallback: cli.name,
+      genericNames: [cli.id, shell?.label],
+      cwd: runtime.record.cwd,
+      command: this.#store.terminalCli(runtime.record.id)?.command,
+    });
+    if (next === runtime.record.title) return false;
+    runtime.record.title = next;
+    return true;
+  }
+
+  #persistTitle(runtime: TerminalSession): void {
+    try {
+      this.#store.putTerminalSummary(runtime.record);
+    } catch {
+      this.#markDirty(runtime);
+    }
+  }
+
+  #scheduleSessionTitle(runtime: TerminalSession): void {
+    if (!this.#canAutoTitle(runtime) || runtime.titleLookup) return;
+    const cli = runtime.cli!;
+    const saved = this.#store.terminalCli(runtime.record.id);
+    if (!saved?.session) return;
+    const shell = resolveShell(this.#shells, runtime.record.shell);
+    if (!shell) return;
+    if (
+      !isGenericTitle(runtime.record.title, [cli.name, cli.id, shell.label], {
+        cwd: runtime.record.cwd,
+        command: saved.command,
+      })
+    )
+      return;
+    const cliId = cli.id;
+    const lookup = this.#clis
+      .sessionTitle(cliId, shell, saved.session, runtime.record.cwd)
+      .catch(() => undefined);
+    runtime.titleLookup = lookup
+      .then((title) =>
+        title
+          ? runtime.runSerial(() => {
+              if (
+                runtime.stopped ||
+                this.#stopping ||
+                runtime.cli?.id !== cliId ||
+                !this.#applyAutoTitle(runtime, title)
+              )
+                return;
+              this.#persistTitle(runtime);
+              this.#publish({
+                type: "terminal.updated",
+                terminal: this.#summary(runtime.record),
+              });
+            })
+          : undefined,
+      )
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        runtime.titleLookup = undefined;
+      });
+  }
+
   #clearCli(runtime: TerminalSession, notifyExit = true): void {
     this.commandSessionEnded(
       runtime.record.id,
@@ -2271,6 +2418,8 @@ export class TerminalRuntime {
         teamPreviousParent: true,
       };
     const recovery = this.#store.terminalCli(record.id);
+    const lastUserInputAt =
+      runtime?.lastUserInputAt ?? recovery?.runtime?.lastUserInputAt;
     let presentedStatus = runtime?.waitPresentation
       ? runtime.waitPresentation.previous
       : runtime?.cliStatus;
@@ -2309,9 +2458,11 @@ export class TerminalRuntime {
       ? this.#store.readTeamCurrent(teamId)?.saved.name
       : undefined;
     const teamGoal = conversation?.plan?.goal?.trim() || undefined;
+    const teamPlan = teamPlanSummary(conversation?.plan);
     const pendingNotifications = runtime?.pendingNotifications;
     return {
       ...toSummary(record, runtime?.cwdReported ?? false),
+      ...(lastUserInputAt === undefined ? {} : { lastUserInputAt }),
       ...(storedCommand
         ? {
             runCommand: {
@@ -2343,6 +2494,7 @@ export class TerminalRuntime {
         : {}),
       ...(teamName ? { teamName } : {}),
       ...(teamGoal ? { teamGoal } : {}),
+      ...(teamPlan ? { teamPlan } : {}),
       ...(childIdentity ? { teamChild: childIdentity.child } : {}),
       worktreePath,
       ...(displayNumber !== undefined ? { displayNumber } : {}),
@@ -2393,22 +2545,67 @@ export class TerminalRuntime {
       });
   }
 
-  #endBackgroundWait(runtime: TerminalSession): void {
-    if (!runtime.cliStatus?.backgroundTasks?.length) return;
+  #endBackgroundWait(
+    runtime: TerminalSession,
+    publishTerminalUpdate = true,
+  ): boolean {
+    if (!runtime.cliStatus?.backgroundTasks?.length) return false;
     const { backgroundTasks: _backgroundTasks, ...status } = runtime.cliStatus;
     runtime.cliStatus = status;
     this.#saveCli(runtime);
-    this.#publish({
-      type: "terminal.updated",
-      terminal: this.#summary(runtime.record),
-    });
+    if (publishTerminalUpdate)
+      this.#publish({
+        type: "terminal.updated",
+        terminal: this.#summary(runtime.record),
+      });
+    return true;
+  }
+
+  #advanceLastUserInputAt(runtime: TerminalSession): boolean {
+    const previous = runtime.lastUserInputAt;
+    const now = Date.now();
+    runtime.lastUserInputAt =
+      previous === undefined ? now : Math.max(now, previous + 1);
+    return runtime.lastUserInputAt !== previous;
   }
 
   #noteCliInput(
     runtime: TerminalSession,
     preserveBackgroundTasks = false,
+    userInput = false,
   ): void {
     this.#repeatedOutput.reset(runtime);
+    if (userInput) {
+      this.#advanceLastUserInputAt(runtime);
+      if (
+        !preserveBackgroundTasks &&
+        runtime.cliStatus?.backgroundTasks?.length
+      ) {
+        const { backgroundTasks: _backgroundTasks, ...status } =
+          runtime.cliStatus;
+        runtime.cliStatus = status;
+      }
+      runtime.resetStallTracking();
+      if (runtime.cliStatus?.stalledSince !== undefined) {
+        if (runtime.initialCliStall) {
+          runtime.initialCliStall = false;
+          runtime.cliStatus = undefined;
+        } else {
+          const { stalledSince: _stalledSince, ...rest } = runtime.cliStatus;
+          runtime.cliStatus = rest;
+        }
+        runtime.notifications = runtime.notifications
+          .then(() => this.onCliStallCleared?.(runtime.record.id))
+          .catch(() => this.#reportRuntimeError(runtime));
+        this.#stall.schedule();
+      }
+      this.#saveCli(runtime);
+      this.#publish({
+        type: "terminal.updated",
+        terminal: this.#summary(runtime.record),
+      });
+      return;
+    }
     if (!preserveBackgroundTasks) this.#endBackgroundWait(runtime);
     runtime.resetStallTracking();
     if (runtime.cliStatus?.stalledSince === undefined) return;
@@ -2430,8 +2627,13 @@ export class TerminalRuntime {
     this.#stall.schedule();
   }
 
-  #updateCliState(runtime: TerminalSession, next: HookState | undefined): void {
-    if (!next || !runtime.cli || runtime.stopped || this.#stopping) return;
+  #updateCliState(
+    runtime: TerminalSession,
+    next: HookState | undefined,
+    publishTerminalUpdate = true,
+  ): boolean {
+    if (!next || !runtime.cli || runtime.stopped || this.#stopping)
+      return false;
     if (next.state !== "active" || runtime.cliStatus?.state !== "active")
       this.#repeatedOutput.reset(runtime);
     // A CLI may stay in "waiting" throughout tool execution. A new request
@@ -2473,8 +2675,10 @@ export class TerminalRuntime {
       JSON.stringify(runtime.cliStatus?.activity) ===
         JSON.stringify(next.activity) &&
       !hadStall
-    )
-      return;
+    ) {
+      if (next.state === "done") this.#scheduleSessionTitle(runtime);
+      return false;
+    }
     const previous = runtime.cliStatus;
     if (
       (next.state === "active" || next.state === "waiting") &&
@@ -2494,8 +2698,18 @@ export class TerminalRuntime {
       continued.outcome === next.outcome &&
       JSON.stringify(continued.attention) === JSON.stringify(next.attention);
     const resumedUnseen = Boolean(runtime.waitPresentation && sameState);
+    const failure = next.state === "done" && next.outcome === "failure";
+    const previousFailure =
+      previous?.state === "done" && previous.outcome === "failure";
+    const seen = failure
+      ? previousFailure
+        ? previous?.seen
+        : false
+      : undefined;
+    const { seen: _hookSeen, ...nextState } = next;
     runtime.cliStatus = {
-      ...next,
+      ...nextState,
+      ...(seen === undefined ? {} : { seen }),
       since: sameState ? continued!.since : Date.now(),
       ...(next.state === "waiting"
         ? {
@@ -2529,11 +2743,14 @@ export class TerminalRuntime {
     this.#saveCli(runtime);
     this.#checkBaseline(runtime);
     this.#input.sendPendingLines(runtime);
-    this.#publish({
-      type: "terminal.updated",
-      terminal: this.#summary(runtime.record),
-    });
+    if (publishTerminalUpdate)
+      this.#publish({
+        type: "terminal.updated",
+        terminal: this.#summary(runtime.record),
+      });
     if (runtime.cliStatus.state === "active") this.#stall.schedule();
+    if (next.state === "done") this.#scheduleSessionTitle(runtime);
+    return true;
   }
 
   /** A CLI outside a team has its own route; the Host lets it read the Forge only. */
@@ -2660,16 +2877,24 @@ export class TerminalRuntime {
     if (!runtime?.cli || runtime.stopped)
       return { status: "unavailable" as const };
     const result = this.#approvals.respond(terminalId, approvalId, decision);
-    if (
-      result.status === "sent" &&
-      runtime.cliStatus?.attention?.approval?.id === approvalId
-    )
-      this.#updateCliState(runtime, {
-        state: "active",
-        ...(runtime.cliStatus.backgroundTasks
-          ? { backgroundTasks: runtime.cliStatus.backgroundTasks }
-          : {}),
-      });
+    if (result.status === "sent") {
+      const changed = this.#advanceLastUserInputAt(runtime);
+      const statePublished =
+        runtime.cliStatus?.attention?.approval?.id === approvalId &&
+        this.#updateCliState(runtime, {
+          state: "active",
+          ...(runtime.cliStatus.backgroundTasks
+            ? { backgroundTasks: runtime.cliStatus.backgroundTasks }
+            : {}),
+        });
+      if (changed && !statePublished) {
+        this.#saveCli(runtime);
+        this.#publish({
+          type: "terminal.updated",
+          terminal: this.#summary(runtime.record),
+        });
+      }
+    }
     return result;
   }
 
@@ -2776,6 +3001,11 @@ export class TerminalRuntime {
             // A CLI's own plugin sends the common shape; the values come from
             // outside iori and are read for their form.
             const common = readCommonHook(payload);
+            const promptText =
+              applyState === false ? undefined : userPromptFromHook(payload);
+            const titleChanged = promptText
+              ? this.#applyAutoTitle(runtime, promptText)
+              : false;
             const observedModel =
               common?.model ??
               cliDefinitions
@@ -2877,7 +3107,8 @@ export class TerminalRuntime {
                     runtime.cliStatus,
                     runtime.record.cwd,
                   ));
-            if (applyState !== false) this.#endBackgroundWait(runtime);
+            const backgroundWaitChanged =
+              applyState !== false && this.#endBackgroundWait(runtime, false);
             // A resumed CLI may skip SessionStart. A main conversation event
             // proves it is running, but does not acknowledge initial arguments.
             const sessionEnd = [
@@ -2906,7 +3137,13 @@ export class TerminalRuntime {
                 next.state === "done")
             )
               runtime.inputGuard.confirmed();
-            this.#updateCliState(runtime, next);
+            if (titleChanged) this.#persistTitle(runtime);
+            const statePublished = this.#updateCliState(runtime, next);
+            if ((titleChanged || backgroundWaitChanged) && !statePublished)
+              this.#publish({
+                type: "terminal.updated",
+                terminal: this.#summary(runtime.record),
+              });
             if (dispatchedBatch)
               this.#input.acknowledgeOfficial(runtime, {
                 batchId: dispatchedBatch,
@@ -3178,19 +3415,44 @@ export class TerminalRuntime {
               runtime.initialPromptSignaled = true;
           }
         }
+        const cli = runtime.cli;
+        const titleEvent = event.number === 0 || event.number === 2;
+        const command =
+          titleEvent && cli
+            ? this.#store.terminalCli(runtime.record.id)?.command
+            : undefined;
+        // Historical OSC replay uses the same generic filter: stale shell,
+        // folder and launch-command titles never roll back a saved title,
+        // while a concrete OSC title from the CLI itself still wins.
         if (
           applyTerminalMetadata(
             runtime.record,
             [event],
-            runtime.cli?.name ?? shell.label,
+            cli?.name ?? shell.label,
+            cli
+              ? {
+                  cli: { id: cli.id, name: cli.name },
+                  shellLabel: shell.label,
+                  command,
+                  windows: process.platform === "win32",
+                  ignoreTitle: Boolean(runtime.pendingCliCommand),
+                }
+              : undefined,
           )
         )
           runtime.cwdReported = true;
-        if (
-          runtime.pendingCliCommand &&
-          (event.number === 0 || event.number === 2)
-        )
-          runtime.record.title = runtime.cli?.name ?? shell.label;
+        if (runtime.pendingCliCommand && titleEvent) {
+          const fallback = cli?.name ?? shell.label;
+          if (
+            !cli ||
+            isGenericTitle(
+              runtime.record.title,
+              [cli.name, cli.id, shell.label],
+              { cwd: runtime.record.cwd, command },
+            )
+          )
+            runtime.record.title = fallback;
+        }
         if (
           !historical &&
           event.number === 133 &&
@@ -3766,19 +4028,24 @@ export class TerminalRuntime {
         }
         if (message.kind === "terminal.submit") {
           runtime.userInputSinceActivity = true;
-          this.#noteCliInput(runtime);
           this.onCliInput?.(runtime.record.id);
           let accepted = false;
           void this.#input
-            .submit(runtime, message.data, undefined, () => {
-              accepted = true;
-              if (message.id)
-                queueFrame(runtime, subscriber, {
-                  kind: "terminal.submitted",
-                  id: message.id,
-                  success: true,
-                });
-            })
+            .submit(
+              runtime,
+              message.data,
+              undefined,
+              () => {
+                accepted = true;
+                if (message.id)
+                  queueFrame(runtime, subscriber, {
+                    kind: "terminal.submitted",
+                    id: message.id,
+                    success: true,
+                  });
+              },
+              { userInput: true },
+            )
             .then((success) => {
               if (message.id && !accepted)
                 queueFrame(runtime, subscriber, {
@@ -3869,12 +4136,21 @@ export class TerminalRuntime {
     const typing = guard.userTyping;
     const pasting = guard.pasting;
     let checkScreen = false;
+    let submitted = false;
     const pressed = plainKey(pressedKeys(data));
+    const approvalAnswer =
+      key &&
+      runtime.cli &&
+      runtime.awaitingApprovalAnswer &&
+      runtime.cliStatus?.attention?.kind !== "question" &&
+      isApprovalAnswer(pressed) &&
+      !isInterruptKey(pressed);
     try {
       if (!runtime.pty || runtime.ptyExited) throw new Error("CLI is stopped");
       if (key && runtime.cli && runtime.awaitingApprovalAnswer) {
         await runtime.pty.write(data);
         noteApprovalInput(runtime, pressed);
+        submitted = pressed === "\r" && !pasting;
       } else if (key && runtime.cli) {
         const before =
           !guard.blocksDelivery && pressed !== "\r"
@@ -3886,6 +4162,7 @@ export class TerminalRuntime {
         clearTimeout(runtime.baselineTimer);
         runtime.baselineTimer = undefined;
         checkScreen = guard.input(data, before, runtime.record.cols);
+        submitted = guard.lastInputSubmitted;
         if (checkScreen) runtime.baselineSequence ??= runtime.sequence;
         else runtime.baselineSequence = undefined;
         // A manual Enter can finish an already written notification. An
@@ -3905,8 +4182,21 @@ export class TerminalRuntime {
     }
     if (key) {
       runtime.userInputSinceActivity = true;
-      this.#noteCliInput(runtime);
       this.onCliInput?.(runtime.record.id);
+      if (submitted || approvalAnswer) {
+        this.#updateCliState(
+          runtime,
+          runtime.hooks?.onInput?.(pressed, runtime.cliStatus),
+          false,
+        );
+        this.#noteCliInput(runtime, false, true);
+      } else {
+        this.#noteCliInput(runtime);
+        this.#updateCliState(
+          runtime,
+          runtime.hooks?.onInput?.(pressed, runtime.cliStatus),
+        );
+      }
       if (typing !== guard.userTyping || pasting !== guard.pasting)
         this.#saveCli(runtime);
       if (checkScreen) this.#checkBaseline(runtime);
@@ -3915,10 +4205,6 @@ export class TerminalRuntime {
         this.#input.sendPendingLines(runtime);
       }
     }
-    this.#updateCliState(
-      runtime,
-      runtime.hooks?.onInput?.(pressed, runtime.cliStatus),
-    );
   }
 
   #checkBaseline(runtime: TerminalSession) {

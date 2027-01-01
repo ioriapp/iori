@@ -56,6 +56,9 @@ test(
     const delegate = await prepareReview(page, app, "Review the notes.");
     const closeReview = async () => {
       const terminalId = await delegate();
+      await page
+        .getByRole("button", { name: "Expand Board", exact: true })
+        .click();
       const row = page
         .locator("[data-iori-child-id]")
         .filter({ hasText: "Review release" });

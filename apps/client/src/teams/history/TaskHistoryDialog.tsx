@@ -16,7 +16,8 @@ import { AsyncState } from "../../components/AsyncState.tsx";
 import { translator } from "../../i18n.ts";
 import { useIsMobile } from "../../hooks/use-mobile.ts";
 import { useWebBackDepth } from "../../hooks/use-web-back.ts";
-import { timeOf } from "../board-i18n.ts";
+import { difficultyKey, timeOf } from "../board-i18n.ts";
+import { useRecordedModelLabel } from "../context.tsx";
 import type { HistoryProps } from "../TaskHistory.tsx";
 import { Timeline } from "./TaskHistoryTimeline.tsx";
 import { Reader, type Position } from "./TaskHistoryReader.tsx";
@@ -110,6 +111,7 @@ export function TaskHistoryDialog(
     detached,
   } = props;
   const t = translator(language);
+  const modelLabel = useRecordedModelLabel();
   const mobile = useIsMobile();
   const [wide, setWide] = useState(() => innerWidth > 1024);
   useLayoutEffect(() => {
@@ -154,7 +156,37 @@ export function TaskHistoryDialog(
   const person = data?.participants.find((p) => p.childId === entry?.childId);
   const multipleParticipants = (data?.participants.length ?? 0) > 1;
   const agent = agentName(person, t, multipleParticipants);
+  const difficulty =
+    task?.difficulty ??
+    (data?.legacyBodies
+      ? entries.find((item) => item.difficulty)?.difficulty
+      : undefined);
+  const entryCandidateSource = person?.candidate ?? entry?.candidate;
+  const entryCliName =
+    entryCandidateSource?.cliName ||
+    person?.cli?.name ||
+    entryCandidateSource?.cli;
+  const entryCandidate = entryCandidateSource
+    ? [entryCliName, modelLabel(entryCandidateSource)]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined;
   const pending = entry && pendingLabel(entry, t);
+  const entryMeta = entry && (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground wrap-anywhere">
+      <strong className="font-semibold text-foreground">
+        {kindLabel(entry, t)}
+      </strong>
+      {entry.decision && <TaskStatus status={taskStatus(entry)} t={t} />}
+      {entry.sender === "child"
+        ? agent + " → Orchestrator"
+        : "Orchestrator → " + agent}
+      {entry.at !== undefined && (
+        <time className="tabular-nums">{timeOf(entry.at, language)}</time>
+      )}
+      {pending && <Badge variant="waiting">{pending}</Badge>}
+    </div>
+  );
   const previous = useRef<HTMLButtonElement>(null);
   const fileBack = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -344,12 +376,22 @@ export function TaskHistoryDialog(
         )}
       >
         <DialogHeader className="gap-1 border-b border-border py-3 pr-14 pl-5 mobile:mx-4 mobile:p-0 mobile:pb-2">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mobile:min-h-11 mobile:pr-10">
-            <DialogTitle>{t("Task history")}</DialogTitle>
-            {(task?.status || task?.decision) && (
-              <TaskStatus t={t} status={taskStatus(task)} />
-            )}
-            <div className="ml-auto flex items-center gap-1">
+          <div className="flex items-center gap-x-2 mobile:min-h-11 mobile:items-start mobile:pr-10">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 mobile:min-h-11">
+              <DialogTitle>{t("Task history")}</DialogTitle>
+              {(task?.status || task?.decision) && (
+                <TaskStatus t={t} status={taskStatus(task)} />
+              )}
+              {difficulty && (
+                <span className="text-xs text-muted-foreground">
+                  {t("Difficulty {difficulty}").replace(
+                    "{difficulty}",
+                    t(difficultyKey(difficulty)),
+                  )}
+                </span>
+              )}
+            </div>
+            <div className="ml-auto flex shrink-0 items-center gap-1 mobile:min-h-11">
               {mobile ? (
                 (actions.length > 0 ||
                   (detached && props.attached) ||
@@ -460,6 +502,7 @@ export function TaskHistoryDialog(
               >
                 <Timeline
                   data={data}
+                  host={host}
                   t={t}
                   language={language}
                   index={index}
@@ -469,29 +512,30 @@ export function TaskHistoryDialog(
                 />
                 {(split || detail) && (
                   <section className="flex min-w-0 flex-1 flex-col">
-                    <div className="flex shrink-0 flex-wrap items-center gap-x-3 px-4 pt-2 text-xs mobile:gap-x-1 mobile:px-3 [&>div]:min-w-0">
-                      {file ? (
-                        <div className="flex min-w-0 max-w-full items-center gap-2 mobile:w-full">
-                          <Button
-                            ref={fileBack}
-                            size="xs"
-                            variant="ghost"
-                            onClick={closeFile}
-                          >
-                            <ArrowLeft />
-                            {t("Back to message")}
-                          </Button>
-                          <strong title={file.name} className="truncate">
-                            {file.title || file.name}
-                          </strong>
-                          {file.title && file.title !== file.name && (
-                            <span className="truncate text-2xs text-muted-foreground">
-                              {file.name}
-                            </span>
-                          )}
-                        </div>
-                      ) : (
-                        !split && (
+                    <div className="flex shrink-0 flex-col gap-y-1 px-4 pt-2 text-xs mobile:px-3">
+                      <div className="flex min-h-6 min-w-0 flex-wrap items-start gap-x-3 gap-y-1 mobile:items-center mobile:gap-x-1">
+                        {file ? (
+                          <div className="flex min-h-6 min-w-0 flex-1 items-center gap-2 mobile:w-full mobile:flex-none">
+                            <Button
+                              ref={fileBack}
+                              size="xs"
+                              variant="ghost"
+                              className="shrink-0"
+                              onClick={closeFile}
+                            >
+                              <ArrowLeft />
+                              {t("Back to message")}
+                            </Button>
+                            <strong title={file.name} className="truncate">
+                              {file.title || file.name}
+                            </strong>
+                            {file.title && file.title !== file.name && (
+                              <span className="truncate text-2xs text-muted-foreground">
+                                {file.name}
+                              </span>
+                            )}
+                          </div>
+                        ) : !split ? (
                           <Button
                             size="xs"
                             variant="ghost"
@@ -501,56 +545,51 @@ export function TaskHistoryDialog(
                             <ArrowLeft />
                             {t("Message list")}
                           </Button>
-                        )
-                      )}
-                      <div
-                        className={
-                          file
-                            ? "mobile:text-2xs"
-                            : "mobile:order-last mobile:w-full mobile:pb-1"
-                        }
-                      >
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground wrap-anywhere">
-                          <strong className="font-semibold text-foreground">
-                            {kindLabel(entry, t)}
-                          </strong>
-                          {entry.decision && (
-                            <TaskStatus status={taskStatus(entry)} t={t} />
-                          )}
-                          {entry.sender === "child"
-                            ? agent + " → Orchestrator"
-                            : "Orchestrator → " + agent}
-                          {entry.at !== undefined && (
-                            <time className="tabular-nums">
-                              {timeOf(entry.at, language)}
-                            </time>
-                          )}
-                          {pending && (
-                            <Badge variant="waiting">{pending}</Badge>
-                          )}
+                        ) : (
+                          <div className="flex min-h-6 min-w-0 flex-1 items-center">
+                            {entryMeta}
+                          </div>
+                        )}
+                        {file && mobile && (
+                          <div className="min-w-0 flex-1 text-2xs">
+                            {entryMeta}
+                          </div>
+                        )}
+                        <div className="ml-auto flex min-h-6 shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground">
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={!index}
+                            onClick={() => select(index - 1)}
+                          >
+                            <ChevronLeft />
+                            {t("Previous")}
+                          </Button>
+                          {index + 1} / {entries.length}
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={index === entries.length - 1}
+                            onClick={() => select(index + 1)}
+                          >
+                            {t("Next")}
+                            <ChevronRight />
+                          </Button>
                         </div>
                       </div>
-                      <div className="ml-auto flex items-center gap-1 text-xs tabular-nums text-muted-foreground">
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          disabled={!index}
-                          onClick={() => select(index - 1)}
-                        >
-                          <ChevronLeft />
-                          {t("Previous")}
-                        </Button>
-                        {index + 1} / {entries.length}
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          disabled={index === entries.length - 1}
-                          onClick={() => select(index + 1)}
-                        >
-                          {t("Next")}
-                          <ChevronRight />
-                        </Button>
-                      </div>
+                      {((!split && !file) || (file && !mobile)) && (
+                        <div className="min-w-0 mobile:pb-1">
+                          {entryMeta}
+                          {!split && detail && !file && entryCandidate && (
+                            <div
+                              title={entryCandidate}
+                              className="mt-0.5 block truncate text-2xs leading-snug text-muted-foreground"
+                            >
+                              {entryCandidate}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                     {entry.hasQuotedSection && !file && (
                       <Tabs

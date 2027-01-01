@@ -1,5 +1,100 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { launch } from "./fixtures/journeys.ts";
 import { prepareReview, taskHistory } from "./fixtures/task-history.ts";
-import { expect, terminalId, test, visibleTerminal } from "./fixtures/test.ts";
+import {
+  type App,
+  expect,
+  openFolder,
+  terminalId,
+  test,
+  visibleTerminal,
+} from "./fixtures/test.ts";
+import { repository } from "./support/reading.ts";
+
+async function actorCommand(
+  app: App,
+  terminalId: string,
+  id: string,
+  command: string[],
+) {
+  await app.input(terminalId, JSON.stringify({ id, command }) + "\r");
+  const output = await app.terminalText(
+    terminalId,
+    new RegExp(`ACTOR_RESULT:${id}:.*\\r?\\n`),
+  );
+  const line = output.match(new RegExp(`ACTOR_RESULT:${id}:([^\\r\\n]+)`))?.[1];
+  expect(line).toBeDefined();
+  const result = JSON.parse(line!) as {
+    ok: boolean;
+    data?: { task?: string; child?: string };
+  };
+  expect(result.ok).toBe(true);
+  return result;
+}
+
+const LONG_MODEL =
+  "openrouter/some-research-organization/extremely-long-model-name-instruct-256k-preview-20261120";
+
+async function captureTaskHistoryScreenshots(
+  page: Parameters<typeof taskHistory>[0],
+  history: ReturnType<typeof taskHistory>,
+  cliName: string,
+) {
+  const dir = process.env.IORI_TASK_HISTORY_SCREENSHOT_DIR;
+  if (!dir) return;
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  await page.screenshot({
+    path: join(dir, "task-history-pc-1280-dark.png"),
+    animations: "disabled",
+  });
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+  await page.screenshot({
+    path: join(dir, "task-history-pc-1280-light.png"),
+    animations: "disabled",
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  await page
+    .locator("[data-iori-board-agent]")
+    .filter({ hasText: "Inspect display name" })
+    .getByTitle("Task history")
+    .click();
+  await expect(
+    history.getByRole("button", { name: /Delegated/ }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: join(dir, "task-history-mobile-390-list.png"),
+    animations: "disabled",
+  });
+  await history.getByRole("button", { name: /Delegated/ }).click();
+  await expect(
+    history.getByRole("button", { name: "Message list" }),
+  ).toBeVisible();
+  const candidateLine = history.getByText(
+    new RegExp(`${cliName} · ${LONG_MODEL}`),
+  );
+  await expect(candidateLine).toBeVisible();
+  await expect(candidateLine).toHaveCSS("text-overflow", "ellipsis");
+  await expect(candidateLine).toHaveAttribute(
+    "title",
+    new RegExp(`${cliName} · ${LONG_MODEL}`),
+  );
+  const candidateBox = (await candidateLine.boundingBox())!;
+  expect(candidateBox.height).toBeLessThanOrEqual(24);
+  await page.screenshot({
+    path: join(dir, "task-history-mobile-390-detail.png"),
+    animations: "disabled",
+  });
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+}
 
 async function expectImagePreview(history: ReturnType<typeof taskHistory>) {
   const image = history.locator('[data-iori-part="file-image"]');
@@ -29,7 +124,7 @@ test(
     const row = page
       .locator("[data-iori-board-agent]")
       .filter({ hasText: "Review release" });
-    const agent = row.getByRole("button", { name: /Review release/ });
+    const agent = row.getByTitle("Task history");
     const openTerminal = row.getByRole("button", {
       name: "Open Worker’s Terminal",
       exact: true,
@@ -61,7 +156,7 @@ test(
       messages.getByRole("button", { name: /Delegated/ }),
     ).toBeFocused();
     await expect(
-      messages.getByRole("heading", { name: /^Worker · / }),
+      messages.getByRole("heading", { name: "Worker", exact: true }),
     ).toBeVisible();
     await expect(
       history.getByRole("button", {
@@ -88,8 +183,22 @@ test(
     await expect(body.getByText("Verify the signature.")).toBeInViewport();
     await find.press("Escape");
 
+    const prevButton = history.getByRole("button", {
+      name: "Previous",
+      exact: true,
+    });
+    const nextButton = history.getByRole("button", {
+      name: "Next",
+      exact: true,
+    });
+    const prevBefore = (await prevButton.boundingBox())!;
+    const nextBefore = (await nextButton.boundingBox())!;
     await history.getByRole("button", { name: /changes\.md/ }).click();
     await expect(body).toContainText("Updates are signed.");
+    const prevAfter = (await prevButton.boundingBox())!;
+    const nextAfter = (await nextButton.boundingBox())!;
+    expect(Math.abs(prevAfter.y - prevBefore.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(nextAfter.y - nextBefore.y)).toBeLessThanOrEqual(1);
     await page.keyboard.press("Escape");
     await expect(body).toContainText("Review scope");
     const screenshot = history.getByRole("button", { name: /review\.png/ });
@@ -163,14 +272,12 @@ test(
         ],
       }) + "\r",
     );
-    const finished = page.locator('[data-iori-action="board-finished"]');
-    await expect(finished).toHaveAttribute("aria-expanded", "false");
+    await expect(row).toContainText("Orchestrator: Accepted");
     await expect(history).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(finished).toBeFocused();
-    await expect(finished).toBeInViewport();
+    await expect(row.getByTitle("Task history")).toBeFocused();
+    await expect(row).toBeInViewport();
     await page.setViewportSize(originalSize);
-    await finished.click();
     await row
       .getByRole("button", {
         name: "Open Worker’s Terminal (read-only)",
@@ -218,7 +325,7 @@ test(
       .locator("[data-iori-board-agent]")
       .filter({ hasText: "Review release" });
     const childId = await row.getAttribute("data-iori-board-agent");
-    await row.getByRole("button", { name: /Review release/ }).click();
+    await row.getByTitle("Task history").click();
     const history = taskHistory(page);
     await expect(
       history.getByRole("button", {
@@ -250,11 +357,10 @@ test(
       .getByRole("navigation", { name: "Workspace" })
       .getByRole("button", { name: "Board" })
       .tap();
-    await page.getByRole("tab", { name: /Agents/ }).tap();
     const row = page
       .locator("[data-iori-board-agent]")
       .filter({ hasText: "Review release" });
-    const trigger = row.getByRole("button", { name: /Review release/ });
+    const trigger = row.getByTitle("Task history");
     await trigger.tap();
     const history = taskHistory(page);
     const message = history
@@ -291,5 +397,399 @@ test(
       page.locator('[data-iori-part="mobile-location"]'),
     ).toContainText("Review release");
     await expect(history).toBeHidden();
+  },
+);
+
+test(
+  "CLIのIDと表示名が異なる定義で実行中の履歴に正式表示名と長いモデル名全文が表示され、旧Host相当の応答でも壊れない",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const cliId = "scripted-long-cli";
+    const cliName = "OpenCode Custom";
+    const script = fileURLToPath(
+      new URL("../../verification/host/scripted-cli.mjs", import.meta.url),
+    );
+    await app.request("cli.definition.save", {
+      definition: JSON.stringify({
+        schema: 1,
+        id: cliId,
+        name: cliName,
+        command: { shell: `'${process.execPath}' '${script}'` },
+        launch: { model: ["--model", "{model}"] },
+        models: { candidates: [LONG_MODEL] },
+      }),
+    });
+    const { saved } = await app.request("teams.create", {
+      definition: {
+        name: "Display CLI team",
+        description: "",
+        instruction: "",
+        parent: {
+          id: "parent",
+          cli: app.cliId,
+          model: "",
+          tools: [],
+          minimum: "",
+        },
+        roles: [
+          {
+            id: "worker",
+            name: "Worker",
+            when: "",
+            limit: "",
+            reuse: true,
+            split: true,
+            instruction: "",
+            request: "",
+            report: "",
+            candidates: {
+              high: [],
+              medium: [
+                {
+                  id: "worker-long",
+                  cli: cliId,
+                  model: LONG_MODEL,
+                  effort: "xhigh",
+                  tools: [],
+                  minimum: "",
+                },
+              ],
+              low: [],
+            },
+          },
+        ],
+      },
+    });
+    await app.request("teams.settings", {
+      defaultTeam: saved.id,
+      limits: {},
+    });
+    await app.open(page);
+    await openFolder(page, app);
+    await app.files({ "task.md": "# Scope\n\nVerify full model label." });
+    await launch(page, "Display CLI team");
+    const parent = await terminalId(visibleTerminal(page));
+    await app.terminalText(parent, "ACTOR_PROMPT:");
+    await app.input(
+      parent,
+      JSON.stringify({
+        id: "delegate",
+        command: [
+          "delegate",
+          "--role",
+          "Worker",
+          "--difficulty",
+          "medium",
+          "--title",
+          "Inspect display name",
+          "--worktree",
+          "parent",
+          "--file",
+          "task.md",
+        ],
+      }) + "\r",
+    );
+    await app.terminalText(parent, /ACTOR_RESULT:delegate:.*"ok":true/);
+    await page.getByRole("tab", { name: "Board", exact: true }).click();
+    const row = page
+      .locator("[data-iori-board-agent]")
+      .filter({ hasText: "Inspect display name" });
+    await row.getByTitle("Task history").click();
+    const history = taskHistory(page);
+    const messages = history.getByRole("navigation", { name: "Message list" });
+    await expect(
+      messages.getByRole("heading", { name: "Worker", exact: true }),
+    ).toBeVisible();
+    await expect(history.getByText("Difficulty Medium")).toBeVisible();
+    await expect(messages.getByText(cliName, { exact: true })).toBeVisible();
+    await expect(messages.getByText(cliId, { exact: true })).toHaveCount(0);
+    const modelLine = messages.getByText(
+      new RegExp(
+        `${LONG_MODEL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} · xhigh`,
+      ),
+    );
+    await expect(modelLine).toBeVisible();
+    await expect(modelLine).toHaveCSS("text-overflow", "clip");
+    const navBox = (await messages.boundingBox())!;
+    const modelBox = (await modelLine.boundingBox())!;
+    expect(modelBox.x + modelBox.width).toBeLessThanOrEqual(
+      navBox.x + navBox.width + 1,
+    );
+    await captureTaskHistoryScreenshots(page, history, cliName);
+    await page.keyboard.press("Escape");
+
+    // Verify old-Host response missing optional fields (difficulty, cli, cliName, workMs, tokens, changes).
+    const bridge = new URL(app.url).searchParams.get("iori-bridge")!;
+    const strippedRequests = new Set<number>();
+    await page.routeWebSocket(bridge, (route) => {
+      const server = route.connectToServer();
+      route.onMessage((data) => {
+        try {
+          const message = JSON.parse(String(data)) as {
+            id?: number;
+            command?: string;
+            args?: { json?: string };
+          };
+          if (
+            message.command === "native_request" &&
+            message.args?.json &&
+            message.id !== undefined &&
+            JSON.parse(message.args.json).method === "teams.task.events"
+          ) {
+            strippedRequests.add(message.id);
+          }
+        } catch {
+          /* Non-JSON frame. */
+        }
+        server.send(data);
+      });
+      server.onMessage((data) => {
+        try {
+          const message = JSON.parse(String(data)) as {
+            id?: number;
+            result?: string;
+          };
+          if (
+            message.id !== undefined &&
+            strippedRequests.delete(message.id) &&
+            typeof message.result === "string"
+          ) {
+            const envelope = JSON.parse(message.result) as {
+              ok?: boolean;
+              result?: {
+                task?: Record<string, unknown>;
+                participants?: Record<string, unknown>[];
+                events?: Record<string, unknown>[];
+                undatedEvents?: Record<string, unknown>[];
+              };
+            };
+            if (envelope.ok && envelope.result) {
+              const payload = envelope.result;
+              delete payload.task?.difficulty;
+              for (const participant of payload.participants ?? []) {
+                delete participant.cli;
+                delete participant.workMs;
+                delete participant.tokens;
+                delete participant.changes;
+                const candidate = participant.candidate as
+                  Record<string, unknown> | undefined;
+                if (candidate) delete candidate.cliName;
+              }
+              for (const event of [
+                ...(payload.events ?? []),
+                ...(payload.undatedEvents ?? []),
+              ]) {
+                const candidate = event.candidate as
+                  Record<string, unknown> | undefined;
+                if (candidate) delete candidate.cliName;
+              }
+              route.send(
+                JSON.stringify({
+                  ...message,
+                  result: JSON.stringify(envelope),
+                }),
+              );
+              return;
+            }
+          }
+        } catch {
+          /* Non-JSON frame. */
+        }
+        route.send(data);
+      });
+    });
+    await page.reload();
+    await page.getByRole("tab", { name: "Board", exact: true }).click();
+    await row.getByTitle("Task history").click();
+    await expect(
+      messages.getByRole("heading", { name: "Worker", exact: true }),
+    ).toBeVisible();
+    await expect(history.getByText(/Difficulty /)).toHaveCount(0);
+    await expect(messages.getByText(cliId, { exact: true })).toBeVisible();
+    await expect(modelLine).toBeVisible();
+  },
+);
+
+test(
+  "複数の担当があるタスクの履歴は4段の見出しに担当順・作業時間・トークン量と変更量を表示する",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    const cliId = "scripted-tokens-cli";
+    const cliName = "OpenCode Custom";
+    const script = fileURLToPath(
+      new URL("../../verification/host/scripted-cli.mjs", import.meta.url),
+    );
+    const uploadId = randomUUID();
+    const tokensScript = [
+      'let input = "";',
+      "for await (const chunk of process.stdin) input += chunk;",
+      "JSON.parse(input);",
+      "console.log(JSON.stringify({ input: 1200, output: 800 }));",
+    ].join("\n");
+    await app.request("cli.definition.file.write", {
+      uploadId,
+      first: true,
+      data: Buffer.from(tokensScript).toString("base64"),
+    });
+    await app.request("cli.definition.save", {
+      definition: JSON.stringify({
+        schema: 1,
+        id: cliId,
+        name: cliName,
+        command: { shell: `'${process.execPath}' '${script}'` },
+        launch: { model: ["--model", "{model}"] },
+        models: { candidates: [LONG_MODEL] },
+        tokens: { script: "tokens.mjs" },
+        hooks: {
+          format: "claude-settings",
+          file: join(app.folder, "tokens-settings.json"),
+          sessionId: "session_id",
+          rules: [
+            { event: "SessionStart", state: "idle" },
+            { event: "UserPromptSubmit", state: "active" },
+            { event: "Stop", state: "done" },
+          ],
+        },
+      }),
+      files: [{ name: "tokens.mjs", uploadId }],
+    });
+    await repository(app.folder);
+    const { saved } = await app.request("teams.create", {
+      definition: {
+        name: "Four tier team",
+        description: "",
+        instruction: "",
+        parent: {
+          id: "parent",
+          cli: app.cliId,
+          model: "",
+          tools: [],
+          minimum: "",
+        },
+        roles: [
+          {
+            id: "worker",
+            name: "Worker",
+            when: "",
+            limit: "",
+            reuse: false,
+            split: true,
+            instruction: "",
+            request: "",
+            report: "",
+            candidates: {
+              high: [],
+              medium: [
+                {
+                  id: "worker-long",
+                  cli: cliId,
+                  model: LONG_MODEL,
+                  effort: "xhigh",
+                  tools: [],
+                  minimum: "",
+                },
+              ],
+              low: [],
+            },
+          },
+        ],
+      },
+    });
+    await app.request("teams.settings", {
+      defaultTeam: saved.id,
+      limits: {},
+    });
+    await app.open(page);
+    await openFolder(page, app);
+    await launch(page, "Four tier team");
+    const parent = await terminalId(visibleTerminal(page));
+    await app.terminalText(parent, "ACTOR_PROMPT:");
+    const delegation = await actorCommand(app, parent, "delegate", [
+      "delegate",
+      "--role",
+      "Worker",
+      "--difficulty",
+      "medium",
+      "--title",
+      "Check release",
+      "--worktree",
+      "parent",
+      "--body",
+      "Inspect the release.",
+    ]);
+    const firstChild = delegation.data!.child!;
+    await page
+      .getByRole("button", { name: "Expand Board", exact: true })
+      .click();
+    await expect(
+      page.locator(`[data-iori-child-id="${firstChild}"]`),
+    ).toHaveAttribute("data-iori-child-state", "running");
+    await app.files({ "notes.md": "# Changed notes\n" });
+    const revision = await actorCommand(app, parent, "revise", [
+      "send",
+      firstChild,
+      "--kind",
+      "revise",
+      "--body",
+      "Check again.",
+    ]);
+    const secondChild = revision.data!.child!;
+    await expect(
+      page.locator(`[data-iori-child-id="${secondChild}"]`),
+    ).toHaveAttribute("data-iori-child-state", "running");
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.locator('[data-iori-action="workspace-open-board"]').click();
+    const row = page
+      .locator("[data-iori-board-agent]")
+      .filter({ hasText: "Check release" });
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText("Revisions 1");
+    await row
+      .getByRole("button", { name: "Open Worker’s Terminal", exact: true })
+      .click();
+    const secondTerminal = await terminalId(visibleTerminal(page));
+    await app.terminalText(secondTerminal, "ACTOR_PROMPT:");
+    await actorCommand(app, secondTerminal, "report", [
+      "report",
+      "--body",
+      "Checked again.",
+    ]);
+
+    await page.locator('[data-iori-tab-kind="board"]').click();
+    await row.getByTitle("Task history").click();
+    const history = taskHistory(page);
+    await expect(history.getByText("Difficulty Medium")).toBeVisible();
+    const firstHeading = history.getByRole("heading", {
+      name: "Worker #1",
+      exact: true,
+    });
+    const secondHeading = history.getByRole("heading", {
+      name: "Worker #2",
+      exact: true,
+    });
+    await expect(firstHeading).toBeVisible();
+    await expect(secondHeading).toBeVisible();
+    const firstBlock = firstHeading.locator("xpath=../..");
+    await expect(
+      firstHeading.locator("xpath=..").getByText("Stopped", { exact: true }),
+    ).toBeVisible();
+    await expect(firstBlock.getByText("Pending", { exact: true })).toHaveCount(
+      0,
+    );
+    await expect(firstBlock.locator("time")).toHaveText(/\d+[smh]/);
+    await expect(firstBlock.getByText(cliName, { exact: true })).toBeVisible();
+    await expect(
+      firstBlock.getByText(
+        new RegExp(
+          `${LONG_MODEL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} · xhigh`,
+        ),
+      ),
+    ).toBeVisible();
+    await expect(
+      firstBlock.getByText("2k tokens", { exact: true }),
+    ).toBeVisible();
+    await expect(firstBlock.getByText(/^\+\d+$/)).toBeVisible();
+    await expect(firstBlock.getByText(/^−\d+$/)).toBeVisible();
+    await expect(firstBlock.getByText(/^· \d+ files?$/)).toBeVisible();
   },
 );

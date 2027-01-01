@@ -11,7 +11,7 @@ Use the [self-hosted WebUI](self-hosted-webui.md) on Android or iPhone. Whether 
    - **To keep working with your laptop closed**, [install the Host on an always-on server](getting-started.md#install-over-ssh-from-iori-client), then select that Host.
    - **If you leave your PC running**, select the Host on that PC. The WebUI keeps running after you close iori Client. You can’t connect while the PC is asleep or off.
 
-   Choose **Tailscale Serve (recommended)** and [set up persistent forwarding](self-hosted-webui.md#1-set-up-https-with-tailscale-serve) on the machine running the WebUI. Check the box to add the Host on that machine if needed, then select **Install and invite**.
+   Choose **Tailscale Serve (recommended)**, [set up persistent forwarding](self-hosted-webui.md#1-set-up-https-with-tailscale-serve) on the machine running the WebUI, then select **Install and invite** (the selected Host is added to the WebUI automatically).
 
    For Linux ARM64 or Docker, skip setup in iori Client. [Set up persistent forwarding](self-hosted-webui.md#1-set-up-https-with-tailscale-serve), start the WebUI with [Docker Compose](self-hosted-webui.md#docker-compose) and [issue a browser invitation](self-hosted-webui.md#register-your-first-browser).
 

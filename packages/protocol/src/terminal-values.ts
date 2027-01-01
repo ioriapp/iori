@@ -16,6 +16,7 @@ import {
   pendingNotificationKinds,
   type TerminalState,
   type TerminalSize,
+  type TeamPlanSummary,
   type TerminalSummary,
   type TerminalShell,
   type TerminalWindowsPty,
@@ -433,6 +434,28 @@ function parseSetupState(
   };
 }
 
+function parseTeamPlan(value: unknown): TeamPlanSummary | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return undefined;
+  const input = value as Record<string, unknown>;
+  if (
+    typeof input.completed !== "number" ||
+    !Number.isSafeInteger(input.completed) ||
+    input.completed < 0 ||
+    typeof input.total !== "number" ||
+    !Number.isSafeInteger(input.total) ||
+    input.total < 0
+  )
+    return undefined;
+  const activeTask =
+    typeof input.activeTask === "string" ? input.activeTask.trim() : "";
+  return {
+    completed: input.completed,
+    total: input.total,
+    ...(activeTask ? { activeTask } : {}),
+  };
+}
+
 function parseRunCommand(
   value: unknown,
 ): NonNullable<TerminalSummary["runCommand"]> {
@@ -457,12 +480,21 @@ export function parseTerminalSummary(value: unknown): TerminalSummary {
   const input = record(value);
   const cliStatus =
     input.cliStatus === undefined ? undefined : parseCliStatus(input.cliStatus);
+  const teamPlan =
+    input.teamPlan === undefined
+      ? undefined
+      : readable(parseTeamPlan, input.teamPlan);
   return {
     id: nonEmptyString(input.id, "terminal.id"),
     ...(input.displayNumber === undefined
       ? {}
       : { displayNumber: displayNumberSchema.parse(input.displayNumber) }),
     createdAt: nonNegativeInteger(input.createdAt, "terminal.createdAt"),
+    ...(typeof input.lastUserInputAt === "number" &&
+    Number.isSafeInteger(input.lastUserInputAt) &&
+    input.lastUserInputAt >= 0
+      ? { lastUserInputAt: input.lastUserInputAt }
+      : {}),
     shell: nonEmptyString(input.shell, "terminal.shell"),
     cwd: nonEmptyString(input.cwd, "terminal.cwd"),
     ...(typeof input.worktreePath === "string"
@@ -527,6 +559,7 @@ export function parseTerminalSummary(value: unknown): TerminalSummary {
     ...(typeof input.teamGoal === "string" && input.teamGoal
       ? { teamGoal: input.teamGoal }
       : {}),
+    ...(teamPlan ? { teamPlan } : {}),
     ...(typeof input.teamChild === "string" && input.teamChild
       ? { teamChild: input.teamChild }
       : {}),

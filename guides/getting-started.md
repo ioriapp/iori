@@ -82,7 +82,7 @@ In a Git repository, you can also do the following.
 
 When you work with a Team, there are two ways to open **Task history**.
 
-- **Board.** Open Board below the Orchestrator’s conversation. Under **Agents**, select any row to open the task history, whether the Agent is running, finished, stopped, or waiting. If a **Terminal** button appears at the right end of the row, select it to open that Agent’s Terminal. It opens in read-only mode after the Agent exits or stops.
+- **Board.** Open Board below the Orchestrator’s conversation. Select any task or assignee row to open the task history, whether the Agent is running, finished, stopped, or waiting. If a **Terminal** button appears at the right end of the row, select it to open that Agent’s Terminal. It opens in read-only mode after the Agent exits or stops.
 - **Records.** Open Records on the Host, select a candidate for a role, then select a task row. You can still get here after closing the conversation.
 
 On a wide screen, the list on the left starts with the oldest message. The first delegation opens on the right. On a narrow screen or phone, select a message from the list. Use **Previous** and **Next** to move between messages. If a document has headings, use **Headings** to jump to a section. Select an attachment to open it. You can zoom in and out on attached images. Choose **Back to message** to return to your place.
@@ -135,7 +135,7 @@ For Linux ARM64 or Docker, replace step 1 with the manual steps to [set up HTTPS
    - **To use this computer**, select its Host.
    - **To keep working with your laptop closed**, first [install the Host on an always-on Linux x64 server](#install-over-ssh-from-iori-client). Select that Host. Your phone can control the Host on the server even while your laptop sleeps. A Host on the sleeping laptop will be inaccessible.
 
-   Check the box to add the Host on the machine running the WebUI and select **Install and invite**. **Every registered browser can control this Host.**
+   Select **Install and invite**. The selected Host is added to the WebUI automatically. **Every registered browser can control this Host.**
 
 2. Use your phone’s camera to scan the invitation QR code once. Open the invitation link in Safari on iPhone or Chrome on Android. Enter a **Device name** and tap **Register**.
 3. To use iori as an app, [add it to your home screen](self-hosted-webui.md#add-the-webui-to-your-home-screen) after registering. For push notifications on iPhone, choose **Share → Add to Home Screen** in Safari, turn on **Open as Web App** if shown and tap **Add**. Open iori from the Home Screen and [enable push notifications](self-hosted-webui.md#push-notifications).

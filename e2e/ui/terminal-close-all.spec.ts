@@ -365,6 +365,9 @@ test(
         ],
       }) + "\r",
     );
+    await page
+      .getByRole("button", { name: "Expand Board", exact: true })
+      .click();
     const child = page
       .locator("[data-iori-child-id]")
       .filter({ hasText: "Check package" });

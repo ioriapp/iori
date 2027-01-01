@@ -972,6 +972,7 @@ function SettingsContent({
               {scope === "updates" ? (
                 <UpdateSettings
                   language={language}
+                  hostOrder={preferences.hostOrder}
                   focusKey={focusUpdate}
                   t={t}
                   onOpenTerminal={onOpenTerminal}

@@ -144,16 +144,38 @@ export function attentionOrder(a: AttentionItem, b: AttentionItem) {
   return waitingSince(a) - waitingSince(b) || sessionOrder(a, b);
 }
 
+export function isUnseenFailure(
+  terminal: TerminalSummary,
+  isChild = false,
+): boolean {
+  return (
+    !isChild &&
+    !terminal.teamChild &&
+    !terminal.teamPreviousParent &&
+    terminal.cliStatus?.state === "done" &&
+    terminal.cliStatus.outcome === "failure" &&
+    terminal.cliStatus.seen === false
+  );
+}
+
 // A disconnected Host retains its last known requests. Folder visibility and
 // filtering only affect the tree, never which requests the user can review.
 export function mobileAttention(input: MobileAttentionInput) {
   const items: MobileAttentionItem[] = [];
   for (const host of input.hosts) {
-    const requests = input.terminalLists[host.publicKey]?.terminals.filter(
+    const terminals = (
+      input.terminalLists[host.publicKey]?.terminals ?? []
+    ).filter((terminal) => !terminal.teamPreviousParent);
+    const requests = terminals.filter(
       (terminal) =>
-        !terminal.teamPreviousParent &&
-        terminal.cliStatus?.state === "waiting" &&
-        terminal.cliStatus.attention,
+        terminal.cliStatus?.state === "waiting" && terminal.cliStatus.attention,
+    );
+    const candidates = terminals.filter(
+      (terminal) =>
+        !terminal.teamChild &&
+        terminal.cliStatus?.state === "done" &&
+        terminal.cliStatus.outcome === "failure" &&
+        terminal.cliStatus.seen === false,
     );
     const blocked = (input.childrenByHost[host.publicKey] ?? []).filter(
       (child) =>
@@ -161,8 +183,11 @@ export function mobileAttention(input: MobileAttentionInput) {
         child.waiting === "candidates" &&
         !child.cliStatus?.attention,
     );
-    if (!requests?.length && !blocked.length) continue;
+    if (!requests.length && !blocked.length && !candidates.length) continue;
     const index = indexHost(input, host.publicKey);
+    const unseenFailures = candidates.filter(
+      (terminal) => !index.childByTerminal.has(terminal.id),
+    );
     for (const child of blocked) {
       const parent = index.parents.get(child.conversation);
       if (!parent) continue;
@@ -180,7 +205,7 @@ export function mobileAttention(input: MobileAttentionInput) {
         childTitle: child.title,
       });
     }
-    for (const terminal of requests ?? []) {
+    for (const terminal of requests) {
       const child = index.childByTerminal.get(terminal.id);
       const conversation = child?.conversation ?? terminal.teamConversation;
       const parent = conversation ? index.parents.get(conversation) : undefined;
@@ -199,6 +224,18 @@ export function mobileAttention(input: MobileAttentionInput) {
         parentTitle: parent && navigationSessionTitle(parent, input.shellLabel),
         role: child?.role,
         childTitle: child?.title,
+      });
+    }
+    for (const terminal of unseenFailures) {
+      const path = terminalPath(terminal);
+      const worktree = index.worktreeAt(path);
+      items.push({
+        host,
+        terminal,
+        ...(worktree
+          ? index.location(worktree, terminal)
+          : { location: basename(path) }),
+        title: navigationSessionTitle(terminal, input.shellLabel),
       });
     }
   }

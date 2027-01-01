@@ -50,6 +50,11 @@ test(
       "--body",
       "Do the work.",
     ]);
+    const expandBoard = page.getByRole("button", {
+      name: "Expand Board",
+      exact: true,
+    });
+    await expandBoard.click();
     const row = page
       .locator("[data-iori-child-id]")
       .filter({ hasText: "Review work" });

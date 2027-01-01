@@ -271,6 +271,12 @@ async function backToList(page: Page) {
   await expect(page.locator('[data-iori-view="mobile-list"]')).toBeVisible();
 }
 
+async function leaveTerminalOnDesktop(page: Page, isMobile: boolean) {
+  if (isMobile) return;
+  await page.getByRole("button", { name: "New tab", exact: true }).click();
+  await page.locator('[data-iori-action="workspace-open-files"]').click();
+}
+
 async function startTeam(
   page: Page,
   app: App,
@@ -446,7 +452,11 @@ async function openTeamBoard(page: Page, board: Locator, isMobile: boolean) {
   if (isMobile) await board.tap();
   else await board.click();
   const detail = page.locator('[data-iori-view="board"]');
-  await expect(detail.getByText("Check APK", { exact: true })).toBeVisible();
+  await expect(
+    detail
+      .locator("[data-iori-plan-task]")
+      .getByText("Check APK", { exact: true }),
+  ).toBeVisible();
   const conversation = detail.getByRole("button", {
     name: "Open conversation",
     exact: true,
@@ -500,8 +510,13 @@ test(
     });
     await expect(board).toBeVisible();
     await expect(board).toHaveCSS("border-top-width", "0px");
+    await expect(child).toHaveCount(0);
+    await list
+      .getByRole("button", { name: "Expand Board", exact: true })
+      .click();
+    await expect(child).toBeVisible();
     await expect(
-      board.locator("..").getByRole("button", { name: /Board/ }),
+      board.locator("..").getByRole("button", { name: /^Board/ }),
     ).toHaveCount(1);
     const shellRow = session(shell.id).locator("..");
     await expect(shellRow).toBeVisible();
@@ -527,8 +542,9 @@ test(
       await expect(name).toBeVisible();
       expect((await name.boundingBox())!.x).toBe(start);
     }
+    await leaveTerminalOnDesktop(page, isMobile);
     await app.input(cliId, JSON.stringify({ id: "done", hook: "Stop" }) + "\r");
-    await expect(standalone.getByRole("img", { name: "Done" })).toBeVisible();
+    await expect(standalone.getByRole("img", { name: "Unread" })).toBeVisible();
     expect((await title.boundingBox())!.x).toBe(start);
 
     await openTeamBoard(page, board, isMobile);
@@ -621,7 +637,9 @@ test(
     await app.back(page);
     await boardRow.tap();
     await expect(
-      page.locator('[data-iori-view="board"]').getByText(task, { exact: true }),
+      page
+        .locator('[data-iori-view="board"] [data-iori-plan-task]')
+        .getByText(task, { exact: true }),
     ).toBeVisible();
     await backToList(page);
     await search.clear();
@@ -665,11 +683,17 @@ test(
       );
     };
     await page.getByRole("button", { name: "Board · Release Android" }).tap();
-    await expect(plan.getByText("Check APK", { exact: true })).toBeVisible();
+    await expect(
+      plan
+        .locator("[data-iori-plan-task]")
+        .getByText("Check APK", { exact: true }),
+    ).toBeVisible();
     await backToList(page);
     await page.getByRole("button", { name: "Board · Release Windows" }).tap();
     await expect(
-      plan.getByText("Check installer", { exact: true }),
+      plan
+        .locator("[data-iori-plan-task]")
+        .getByText("Check installer", { exact: true }),
     ).toBeVisible();
     await select(/Release Windows/, windows);
     const { terminals } = await app.request("terminal.list", {});
@@ -677,7 +701,9 @@ test(
     await select(/Check signatures/, child);
     await tabs.getByRole("button", { name: "Board" }).tap();
     await expect(
-      plan.getByText("Check installer", { exact: true }),
+      plan
+        .locator("[data-iori-plan-task]")
+        .getByText("Check installer", { exact: true }),
     ).toBeVisible();
     await tabs.getByRole("button", { name: "Conversation", exact: true }).tap();
     await expect(visibleTerminal(page)).toHaveAttribute(
@@ -703,7 +729,11 @@ test(
       android,
     );
     await tabs.getByRole("button", { name: "Board" }).tap();
-    await expect(plan.getByText("Check APK", { exact: true })).toBeVisible();
+    await expect(
+      plan
+        .locator("[data-iori-plan-task]")
+        .getByText("Check APK", { exact: true }),
+    ).toBeVisible();
   },
 );
 
@@ -715,7 +745,7 @@ test(
     await launchGoal("Release Android", "Check APK");
     const tabs = page.getByRole("navigation", { name: "Workspace" });
     const task = page
-      .locator('[data-iori-view="board"]')
+      .locator('[data-iori-view="board"] [data-iori-plan-task]')
       .getByText("Check APK", { exact: true });
     await tabs.getByRole("button", { name: "Board", exact: true }).tap();
     await expect(task).toBeVisible();
@@ -887,7 +917,7 @@ test(
     await page.getByRole("button", { name: "Board · Review signatures" }).tap();
     await expect(
       page
-        .locator('[data-iori-view="board"]')
+        .locator('[data-iori-view="board"] [data-iori-plan-task]')
         .getByText("Check installer", { exact: true }),
     ).toBeVisible();
     await backToList(page);

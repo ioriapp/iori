@@ -89,16 +89,12 @@ export function isWorktreeActive(
   sessions: readonly TerminalSummary[],
   childRows: readonly ChildSummary[],
 ): boolean {
-  return (
-    sessions.some(isActiveSession) ||
-    childRows.some(
-      (child) => child.state !== "finished" && child.state !== "stopped",
-    )
-  );
+  return sessions.some(isMobileSessionActive) || childRows.some(activeChild);
 }
 
 function activeChild(child: ChildSummary) {
   return (
+    child.state === "waiting" ||
     child.state === "starting" ||
     child.state === "failed" ||
     childWorkState(child) !== undefined ||
@@ -114,12 +110,32 @@ export function mobileWorktreeRows(
   activeOnly: boolean,
   needle: string,
   pathMatches: boolean,
+  selected?: { terminalId?: string; boardConversation?: string },
 ) {
-  const working = children.filter(activeChild);
+  const selectedTerminalId = selected?.terminalId;
+  const selectedBoardConversation = selected?.boardConversation;
+  const working = children.filter(
+    (child) =>
+      activeChild(child) ||
+      Boolean(selectedTerminalId && child.terminalId === selectedTerminalId),
+  );
   const activeParents = new Set(working.map((child) => child.parentTerminalId));
+  const activeChildParents = new Set(
+    children.filter(activeChild).map((child) => child.parentTerminalId),
+  );
+  const activeCount = sessions.filter(
+    (session) =>
+      isMobileSessionActive(session) || activeChildParents.has(session.id),
+  ).length;
   const active = sessions.filter(
     (session) =>
-      isMobileSessionActive(session) || activeParents.has(session.id),
+      isMobileSessionActive(session) ||
+      activeParents.has(session.id) ||
+      (selectedTerminalId !== undefined && session.id === selectedTerminalId) ||
+      Boolean(
+        selectedBoardConversation &&
+        session.teamConversation === selectedBoardConversation,
+      ),
   );
   const eligible = activeOnly ? active : sessions;
   const eligibleChildren = activeOnly ? working : children;
@@ -128,6 +144,7 @@ export function mobileWorktreeRows(
       sessions: eligible,
       children: eligibleChildren,
       active: active.length > 0,
+      activeCount,
     };
   const matches = (...values: (string | undefined)[]) =>
     values.filter(Boolean).join(" ").toLocaleLowerCase().includes(needle);
@@ -154,6 +171,7 @@ export function mobileWorktreeRows(
     sessions: eligible.filter((session) => matched.has(session.id)),
     children: visibleChildren,
     active: active.length > 0,
+    activeCount,
   };
 }
 
@@ -173,6 +191,7 @@ export function teamActivity(
 ) {
   let running = 0;
   let failed = 0;
+  let waiting = 0;
   let pending = false;
   for (const child of children) {
     if (child.state === "finished" || child.state === "stopped") continue;
@@ -183,7 +202,12 @@ export function teamActivity(
       child.cliStatus?.failure
     ) {
       failed++;
-    } else if (work === "approval") {
+    } else if (
+      work === "approval" ||
+      work === "question" ||
+      (child.state === "waiting" && child.waiting === "candidates")
+    ) {
+      waiting++;
       pending = true;
     } else if (child.state === "starting" || work === "running") {
       pending = true;
@@ -205,11 +229,15 @@ export function teamActivity(
           },
         }
       : parent;
-  return { running, failed, displayParent };
+  return { running, failed, waiting, displayParent };
 }
 
 type AttentionToken =
-  "waiting:approval" | "waiting:question" | "failed" | "done";
+  | "waiting:approval"
+  | "waiting:question"
+  | "waiting:candidates"
+  | "failed"
+  | "done";
 
 function sessionAttention(
   session: TerminalSummary,
@@ -233,6 +261,8 @@ function childAttention(child: ChildSummary): AttentionToken | undefined {
   if (child.state === "finished" || child.state === "stopped") return undefined;
   if (child.state === "failed" || child.cliStatus?.outcome === "failure")
     return "failed";
+  if (child.state === "waiting" && child.waiting === "candidates")
+    return "waiting:candidates";
   const work = childWorkState(child);
   if (work === "approval" || work === "question") return `waiting:${work}`;
   if (child.state === "reported" && !child.decision && work !== "running")

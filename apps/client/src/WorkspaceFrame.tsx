@@ -1625,6 +1625,27 @@ function WorkspaceFrameInner({
     );
   };
 
+  const [desktopAttentionOpen, setDesktopAttentionOpen] = useState(false);
+  const desktopAttentionRequests = useMemo(
+    () =>
+      isMobile
+        ? []
+        : mobileAttention({
+            hosts: navigationHosts,
+            worktrees: openWorktrees,
+            terminalLists,
+            childrenByHost,
+            shellLabel: t("Terminal"),
+          }),
+    [
+      isMobile,
+      navigationHosts,
+      openWorktrees,
+      terminalLists,
+      childrenByHost,
+      t,
+    ],
+  );
   const listVisible =
     isMobile &&
     !teamsHost &&
@@ -1642,9 +1663,26 @@ function WorkspaceFrameInner({
       : [],
     listVisible && !settingsOpen,
   );
+  const desktopAttention = useMobileAttention(
+    desktopAttentionRequests,
+    !isMobile && desktopAttentionOpen && !settingsOpen,
+  );
+  useEffect(() => {
+    if (
+      desktopAttentionOpen &&
+      (isMobile || settingsOpen || desktopAttention.rows.length === 0)
+    ) {
+      setDesktopAttentionOpen(false);
+    }
+  }, [
+    desktopAttentionOpen,
+    isMobile,
+    settingsOpen,
+    desktopAttention.rows.length,
+  ]);
   const attentionCount = isMobile
     ? listAttention.unanswered.length
-    : attentionItems.length;
+    : desktopAttention.unanswered.length;
   useLayoutEffect(() => {
     if (!isMobile) return;
     onMobileListChange({ attentionCount, back: () => leaveTeams(backToList) });
@@ -2155,6 +2193,38 @@ function WorkspaceFrameInner({
   const activeMobileTab =
     displayTabs.find((tab) => tab.id === activeTabId) ?? displayTabs[0];
   const displayedTab = isMobile ? activeMobileTab : activeTab;
+  const foregroundTerminalHostKey =
+    displayedTab?.kind === "terminal"
+      ? displayedTab.target.host.publicKey
+      : undefined;
+  const foregroundTerminalSummary =
+    layoutReady &&
+    !teamsHost &&
+    !settingsOpen &&
+    state.foreground &&
+    !listTransition &&
+    !openingNotification &&
+    foregroundTerminalHostKey &&
+    displayedTab?.terminalId &&
+    state.connectedHosts.includes(foregroundTerminalHostKey)
+      ? terminalLists[foregroundTerminalHostKey]?.terminals.find(
+          (entry) => entry.id === displayedTab.terminalId,
+        )
+      : undefined;
+  const unseenFailureTerminalId =
+    foregroundTerminalSummary?.cliStatus?.state === "done" &&
+    foregroundTerminalSummary.cliStatus.seen === false
+      ? foregroundTerminalSummary.id
+      : undefined;
+  const unseenFailureSince = foregroundTerminalSummary?.cliStatus?.since;
+  useEffect(() => {
+    if (!unseenFailureTerminalId || !foregroundTerminalHostKey) return;
+    void connection
+      .requestHost(foregroundTerminalHostKey, "terminal.seen", {
+        terminalId: unseenFailureTerminalId,
+      })
+      .catch(() => {});
+  }, [foregroundTerminalHostKey, unseenFailureTerminalId, unseenFailureSince]);
   useWebPresenceTarget({
     hostKey: currentHostKey,
     terminalId:
@@ -2210,6 +2280,24 @@ function WorkspaceFrameInner({
             />
           )
         }
+        pcAttention={
+          !isMobile && (
+            <MobileAttentionSection
+              popover
+              attention={desktopAttention}
+              connectedHosts={state.connectedHosts}
+              onOpen={(item) => {
+                setDesktopAttentionOpen(false);
+                cancelCheck();
+                void openAttention(item);
+              }}
+              t={t}
+            />
+          )
+        }
+        attentionOpen={desktopAttentionOpen}
+        attentionHasRows={desktopAttention.rows.length > 0}
+        onAttentionOpenChange={setDesktopAttentionOpen}
         onAttention={() => {
           cancelCheck();
           void openAttention(attentionItems[0]);
@@ -2563,6 +2651,14 @@ function WorkspaceFrameInner({
                       }
                 }
                 onOpenView={openView}
+                onOpenCiSection={(section) => {
+                  if (target)
+                    setCiToOpen({
+                      hostKey: currentHostKey,
+                      cwd: target.worktree.path,
+                      section,
+                    });
+                }}
                 onOpenTerminalSession={(terminal) => openTerminal(terminal)}
                 onSearchTerminal={() => mobileTerminalSearch.current?.()}
                 onCloseTab={(tabId) => handleCloseTab(tabId)}

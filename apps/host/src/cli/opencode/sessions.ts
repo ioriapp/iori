@@ -19,6 +19,35 @@ function databasePath() {
   return join(dataHome, "opencode", file);
 }
 
+export async function readOpenCodeSessionTitle(
+  sessionId: string,
+  version?: string,
+): Promise<string | undefined> {
+  if (version === undefined || !sessionId) return undefined;
+  const path = databasePath();
+  if (!path) return undefined;
+  try {
+    await stat(path);
+  } catch {
+    return undefined;
+  }
+  const table = isV2(version) ? "session_v2" : "session";
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    database.exec("PRAGMA busy_timeout = 100;");
+    const row = database
+      .prepare(`SELECT title FROM ${table} WHERE id = ?`)
+      .get(sessionId) as { title?: unknown } | undefined;
+    return typeof row?.title === "string" && row.title.trim()
+      ? row.title.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    database.close();
+  }
+}
+
 export async function listOpenCodeSessions({
   version,
   cwd,

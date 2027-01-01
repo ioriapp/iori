@@ -51,7 +51,7 @@ import {
 } from "../preview/index.ts";
 import type { useWorkspaceTabs } from "./use-workspace-tabs.ts";
 import { FinalScreenView } from "../terminal/FinalScreenView.tsx";
-import { Board } from "../teams/Board.tsx";
+import { Board, BoardHostContext } from "../teams/Board.tsx";
 import { childStatus } from "../teams/children.ts";
 import {
   TerminalPane,
@@ -302,6 +302,7 @@ export function createWorkspacePanelRenderer({
               void openAttention({ host: props.host, terminal });
           }}
           onOpenGit={openGit}
+          onStopChild={(child) => void stopChild(props.host.publicKey, child)}
           onEditTeam={(teamId, roleId) => {
             openTeams(props.host, "teams");
             setTeamToOpen({
@@ -493,6 +494,7 @@ export function WorkspaceBody({
   onStopChild,
   onNewMobileTab,
   onOpenView,
+  onOpenCiSection,
   onOpenTerminalSession,
   onSearchTerminal,
   onCloseTab,
@@ -544,6 +546,7 @@ export function WorkspaceBody({
     kind: Exclude<WorkspaceViewKind, "terminal">,
     conversation?: string,
   ) => void;
+  onOpenCiSection: (section: "pr" | "ci") => void;
   onOpenTerminalSession: (terminal: TerminalSummary) => void;
   onSearchTerminal: () => void;
   onCloseTab: (tabId: string) => void;
@@ -602,15 +605,17 @@ export function WorkspaceBody({
   if (!layoutReady) return null;
 
   const withPanels = (layout: ReactNode) => (
-    <RetainedPanels
-      key={scope}
-      tabs={tabs}
-      panels={panels}
-      renderPanel={renderAll}
-      t={t}
-    >
-      {layout}
-    </RetainedPanels>
+    <BoardHostContext.Provider value={{ onOpenCi: onOpenCiSection }}>
+      <RetainedPanels
+        key={scope}
+        tabs={tabs}
+        panels={panels}
+        renderPanel={renderAll}
+        t={t}
+      >
+        {layout}
+      </RetainedPanels>
+    </BoardHostContext.Provider>
   );
 
   // A deferred Board selection must not discard editors in the current layout.

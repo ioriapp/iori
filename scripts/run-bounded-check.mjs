@@ -6,6 +6,7 @@ import { writeMemoryEvidence } from "../verification/process-memory.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { totalmem } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -16,6 +17,17 @@ import {
 
 const USER_BUS_UNAVAILABLE = 3;
 const USAGE_ERROR = 2;
+
+// The parallel browser suites start several Playwright workers and Hosts at
+// once. Scale their default limit with the machine while keeping ordinary
+// checks at the fixed 4G bound.
+const PARALLEL_BROWSER_SUITE =
+  /(?:^|\/)(?:@playwright\/test|playwright)(?:\/|$)|verification\/(?:web|client)\/run\.mjs$|scripts\/(?:ci\.sh|release\/acceptance\.mjs)$/;
+
+export function defaultMemoryMax(commandArgs, totalMemoryBytes = totalmem()) {
+  if (!commandArgs.some((arg) => PARALLEL_BROWSER_SUITE.test(arg))) return "4G";
+  return `${Math.min(12, Math.max(4, Math.floor(totalMemoryBytes / (3 * 1024 ** 3))))}G`;
+}
 
 export function buildBoundedArgv(
   commandArgs,
@@ -259,7 +271,7 @@ if (
   const commandArgs = process.argv.slice(memoryOnly ? 3 : 2);
   const memoryMax = commandArgs[0]?.startsWith("--memory-max=")
     ? commandArgs.shift().slice("--memory-max=".length)
-    : "4G";
+    : defaultMemoryMax(commandArgs);
   // Run a `node` command with this checked Node, not whichever node PATH finds.
   if (commandArgs[0] === "node") commandArgs[0] = process.execPath;
   commandArgs.splice(

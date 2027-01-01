@@ -2,8 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ChildSummary } from "@iori/protocol";
 import { React, flushSync, testRoot } from "../navigation-test-support.ts";
-const { useTeamChildren, isLiveChildUpdate, isPartialChildList, childStatus } =
-  await import("./children.ts");
+const {
+  useTeamChildren,
+  isLiveChildUpdate,
+  isPartialChildList,
+  childStatus,
+  isProblemChild,
+  visibleChildrenWhenCollapsed,
+} = await import("./children.ts");
 const { connection } = await import("../connection.ts");
 
 test("waitingの理由が決まるまで説明を出さず、決まった理由だけを表示する", () => {
@@ -108,4 +114,80 @@ test("同一Hostの親を一括取得し、取得中の子の更新・削除を�
   assert.equal(result.find((c) => c.id === children[0].id)?.state, "finished");
   assert.equal(result.find((c) => c.id === children[1].id)?.state, "reported");
   assert.ok(!result.some((c) => c.id === children[2].id));
+});
+
+test("折りたたみ時は問題のある子と表示中の子だけを残す", () => {
+  const base: ChildSummary = {
+    id: "base",
+    conversation: "conv",
+    parentCwd: "/repo",
+    parentTerminalId: "parent",
+    createdAt: 1,
+    teamId: "team",
+    title: "Task",
+    state: "running",
+  };
+  const running = { ...base, id: "running", terminalId: "t-running" };
+  const finished = {
+    ...base,
+    id: "finished",
+    state: "finished" as const,
+    terminalId: "t-finished",
+  };
+  const approval = {
+    ...base,
+    id: "approval",
+    cliStatus: {
+      state: "waiting" as const,
+      since: 1,
+      attention: { kind: "approval" as const },
+    },
+  };
+  const question = { ...base, id: "question", state: "question" as const };
+  const failed = { ...base, id: "failed", state: "failed" as const };
+  const stalled = {
+    ...base,
+    id: "stalled",
+    cliStatus: { state: "active" as const, since: 1, stalledSince: 2 },
+  };
+  const noCandidate = {
+    ...base,
+    id: "candidates",
+    state: "waiting" as const,
+    waiting: "candidates" as const,
+  };
+  const capacity = {
+    ...base,
+    id: "capacity",
+    state: "waiting" as const,
+    waiting: "capacity" as const,
+  };
+
+  assert.equal(isProblemChild(running), false);
+  assert.equal(isProblemChild(finished), false);
+  assert.equal(isProblemChild(capacity), false);
+  assert.equal(isProblemChild(approval), true);
+  assert.equal(isProblemChild(question), true);
+  assert.equal(isProblemChild(failed), true);
+  assert.equal(isProblemChild(stalled), true);
+  assert.equal(isProblemChild(noCandidate), true);
+
+  const all = [
+    running,
+    finished,
+    capacity,
+    approval,
+    question,
+    failed,
+    stalled,
+    noCandidate,
+  ];
+  assert.deepEqual(
+    visibleChildrenWhenCollapsed(all, "t-finished").map((c) => c.id),
+    ["finished", "approval", "question", "failed", "stalled", "candidates"],
+  );
+  assert.deepEqual(
+    visibleChildrenWhenCollapsed(all, undefined).map((c) => c.id),
+    ["approval", "question", "failed", "stalled", "candidates"],
+  );
 });

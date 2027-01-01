@@ -60,6 +60,7 @@ export function createWorkspaceDockAdapter(
     for (const tab of workspace.getSnapshot().tabs) {
       if (tabPanels(tab.id).length) continue;
       const pending = pendingPosition;
+      const referenceGroup = api.activeGroup ?? api.groups[0];
       api.addPanel({
         id: tab.id,
         component: "workspace",
@@ -73,10 +74,10 @@ export function createWorkspaceDockAdapter(
                 direction: pending.direction,
               },
             }
-          : api.activeGroup
+          : referenceGroup
             ? {
                 position: {
-                  referenceGroup: api.activeGroup.id,
+                  referenceGroup: referenceGroup.id,
                   direction: "within" as const,
                 },
               }

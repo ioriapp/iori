@@ -62,6 +62,7 @@ export class TerminalSession {
   submissionStateChanged?: () => void;
   cli?: CliSummary;
   cliStatus?: CliStatus;
+  lastUserInputAt?: number;
   cliWorkGeneration?: string;
   toolActivity?: ToolActivity;
   lastOutputAt?: number;
@@ -103,6 +104,7 @@ export class TerminalSession {
   /** The non-secret command route inherited by this PTY. */
   commandSession?: string;
   hookObserver?: ReturnType<NonNullable<CliHooks["observe"]>>;
+  titleLookup?: Promise<void>;
   pendingCliCommand?: string;
   lineEditorReady?: LineEditorReady;
   promptMarkerRepeats?: boolean;

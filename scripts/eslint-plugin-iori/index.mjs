@@ -1,5 +1,6 @@
 import noBroadHas from "./rules/no-broad-has.mjs";
 import noDynamicDialogFrame from "./rules/no-dynamic-dialog-frame.mjs";
+import noStandaloneCatalogScreen from "./rules/no-standalone-catalog-screen.mjs";
 import noButtonRestyle from "./rules/no-button-restyle.mjs";
 import noRawItemStack from "./rules/no-raw-item-stack.mjs";
 import noRawUiElements from "./rules/no-raw-ui-elements.mjs";
@@ -28,6 +29,7 @@ export default {
   rules: {
     "no-broad-has": noBroadHas,
     "no-dynamic-dialog-frame": noDynamicDialogFrame,
+    "no-standalone-catalog-screen": noStandaloneCatalogScreen,
     "no-button-restyle": noButtonRestyle,
     "no-raw-item-stack": noRawItemStack,
     "no-raw-ui-elements": noRawUiElements,

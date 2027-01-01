@@ -115,11 +115,11 @@ Windowsでは「このデバイス」の「一般」に「ウィンドウを閉�
 
 ### 更新
 
-5番目の「更新」タブに[Client](client-update.md#確認と知らせ)、[Host](host-update.md#更新先と知らせ)、[WebUI](self-hosted-webui.md#webuiの更新)の現在のバージョン、更新先、変更内容と更新操作をまとめる。導入先ごとに「開発バージョンを受け取る」を切り替える。更新できる項目を上に、最新の項目を下に控えめに並べ、折りたたまない。同居WebUIは「Host · WebUI」の1行にまとめる。切断や確認失敗は最新と区別する。
+5番目の「更新」タブに[Client](client-update.md#確認と知らせ)、[Host](host-update.md#更新先と知らせ)、[WebUI](self-hosted-webui.md#webuiの更新)の現在のバージョン、更新先、変更内容と更新操作をまとめる。導入先ごとに「開発バージョンを受け取る」を切り替える。操作元のClientまたは独立して管理するWebUIを先頭に、Hostをサイドバーと同じ順に並べる。更新の有無、進行中、再起動や切断の状態変化で行の位置を変えず、最新の項目も折りたたまない。同居WebUIは「Host · WebUI」の1行にまとめる。切断や確認失敗は最新と区別する。
 
 「すべて更新」と各行の更新を同じ画面に置く。作業の停止が必要な場合だけ、[更新開始前に一度確認する](host-update.md#すべて更新)。外部で管理するDockerや単体実行ファイルには「更新方法」を表示する。
 
-[MacのApp Store](https://support.apple.com/guide/app-store/update-apps-fir9b01adda3/mac)の独立した更新一覧と個別・一括操作、[VS Code](https://code.visualstudio.com/docs/agents/agent-troubleshooting/faq)の拡張機能ごとのプレリリース切替を参考にする。ioriでは作業の停止を伴う場合があるため、更新の開始はユーザーが選ぶ。
+[MacのApp Store](https://support.apple.com/guide/app-store/update-apps-fir9b01adda3/mac)の独立した更新一覧と個別・一括操作、[Syncthing](https://docs.syncthing.net/intro/gui.html)の自デバイスを先頭に置いて接続状態でも他デバイスの順序を動かさない構成、[VS Code](https://code.visualstudio.com/docs/agents/agent-troubleshooting/faq)の拡張機能ごとのプレリリース切替と表示中の行順を維持する構成を参考にする。ioriでは作業の停止を伴う場合があるため、更新の開始はユーザーが選ぶ。
 
 ## Hostのアンインストール
 

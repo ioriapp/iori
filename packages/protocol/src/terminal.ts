@@ -55,6 +55,11 @@ export interface TerminalPendingNotificationsState {
   /** False while the CLI awaits approval or a subscriber is composing text. */
   canSendNow: boolean;
 }
+export interface TeamPlanSummary {
+  completed: number;
+  total: number;
+  activeTask?: string;
+}
 export interface TerminalSummary {
   pendingNotifications?: TerminalPendingNotificationsState;
   runCommand?: TerminalRunCommand;
@@ -62,6 +67,8 @@ export interface TerminalSummary {
   /** Stable within the worktree. Child and previous parent sessions have none. */
   displayNumber?: number;
   createdAt: number;
+  /** Last timestamp of meaningful user input (launch, prompt submit, approval answer, resume). Excludes viewing and Host child notices. */
+  lastUserInputAt?: number;
   shell: string;
   cwd: string;
   /** Worktree/folder where the user created this Terminal; cwd can change. */
@@ -91,6 +98,7 @@ export interface TerminalSummary {
   teamParentCandidate?: Candidate;
   teamName?: string;
   teamGoal?: string;
+  teamPlan?: TeamPlanSummary;
   /** Stable child identity, also after closing the parent or restarting Host. */
   teamChild?: string;
   cliResumeReason?: "exit";

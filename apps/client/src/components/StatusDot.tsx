@@ -2,19 +2,22 @@ import type { HTMLAttributes } from "react";
 import { Check } from "lucide-react";
 import { cn } from "cn";
 
-export type AgentStatus = "active" | "waiting" | "stopped" | "done" | "failed";
+export type AgentStatus =
+  "active" | "waiting" | "stopped" | "done" | "unread" | "failed";
 
 const labels: Record<AgentStatus, string> = {
   active: "Running",
   waiting: "Attention",
   stopped: "Stopped",
   done: "Done",
+  unread: "Unread",
   failed: "Failed",
 };
 
 const dotClasses: Record<Exclude<AgentStatus, "done">, string> = {
   active: "bg-status-running",
   waiting: "bg-status-waiting",
+  unread: "bg-status-unread",
   failed: "bg-status-failed",
   stopped: "bg-status-stopped",
 };

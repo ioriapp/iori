@@ -27,12 +27,20 @@ test("a stopped command is neutral, a command exiting with 129 is a failure", ()
     "failed",
   );
 });
-test("CLI failure, stopped and stalled states have distinct labels and indicators", () => {
+test("CLI failure, unread completion, stopped and stalled states have distinct labels and indicators", () => {
   assert.equal(
     statusPresentation[
       cliSessionStatus({ state: "done", since: 1, outcome: "failure" })
     ].dot,
     "failed",
+  );
+  assert.equal(
+    statusPresentation[cliSessionStatus({ state: "done", since: 1 })].dot,
+    "unread",
+  );
+  assert.equal(
+    statusPresentation[cliSessionStatus({ state: "done", since: 1 })].wordKey,
+    "Unread",
   );
   assert.equal(
     statusPresentation[cliSessionStatus({ state: "stopped", since: 1 })]

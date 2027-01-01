@@ -339,6 +339,7 @@ html[data-iori-density="comfortable"] {
   --color-status-stopped: var(--status-stopped);
   --color-status-stopped-bg: var(--status-stopped-bg);
   --color-status-complete: var(--status-complete);
+  --color-status-unread: var(--status-unread);
 
   /* Scrim */
   --color-scrim: var(--modal-scrim);
@@ -424,6 +425,7 @@ html[data-iori-density="comfortable"] {
   --status-stopped: oklch(0.52 0.012 268);
   --status-stopped-bg: oklch(0.94 0.006 268);
   --status-complete: oklch(0.48 0.012 268);
+  --status-unread: oklch(0.55 0.17 252);
 
   --modal-scrim: oklch(0.16 0.014 268 / 0.42);
   --scrollbar-thumb: oklch(0.78 0.01 268);
@@ -540,6 +542,7 @@ html[data-iori-density="comfortable"] {
   --status-stopped: oklch(0.64 0.01 268);
   --status-stopped-bg: oklch(0.29 0.009 268);
   --status-complete: oklch(0.68 0.01 268);
+  --status-unread: oklch(0.7 0.16 250);
 
   --modal-scrim: oklch(0.08 0.012 268 / 0.68);
   --scrollbar-thumb: oklch(0.42 0.012 268);

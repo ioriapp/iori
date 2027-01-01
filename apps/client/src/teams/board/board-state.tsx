@@ -1,4 +1,9 @@
-import type { BoardAgent } from "@iori/protocol";
+import {
+  creationOrder,
+  type BoardAgent,
+  type ConversationPlan,
+  type PlanTask,
+} from "@iori/protocol";
 import type { IndicatorStatus } from "../../components/StatusIndicator.tsx";
 import { isStalledCliStatus } from "../../CliStatus.tsx";
 import { formatUsageLength } from "../../usage-format.ts";
@@ -85,6 +90,97 @@ export function summarizeAgentStates(
     const count = counts.get(state) ?? 0;
     return count > 0 ? [{ state, count }] : [];
   });
+}
+
+export function isEndedAgent(agent: BoardAgent): boolean {
+  return agent.state === "finished" || agent.state === "stopped";
+}
+
+export function isAttentionAgent(agent: BoardAgent): boolean {
+  return (
+    ["Approval", "Question", "Not responding"].includes(agentState(agent)) ||
+    (agent.state === "waiting" && agent.waiting === "candidates")
+  );
+}
+
+export function isProblemAgent(agent: BoardAgent): boolean {
+  return agent.state === "failed" || isAttentionAgent(agent);
+}
+
+export type GroupedBoardAgent = {
+  taskId: string;
+  primary: BoardAgent;
+  members: BoardAgent[];
+  revisions: number;
+  rejected: boolean;
+};
+
+/**
+ * Aggregate agents that share the same `agent.task` (e.g. continued via `--continue`)
+ * into a single row showing the latest assignee. Distinct `agent.task` values remain
+ * separate rows for parallel delegations under the same Plan task.
+ */
+export function groupAgentsByTask(agents: BoardAgent[]): GroupedBoardAgent[] {
+  const groups = new Map<string, BoardAgent[]>();
+  for (const agent of agents) {
+    const key = agent.task || agent.id;
+    const list = groups.get(key);
+    if (list) list.push(agent);
+    else groups.set(key, [agent]);
+  }
+  return [...groups.entries()]
+    .map(([taskId, members]) => {
+      const sorted = [...members].sort(creationOrder);
+      const active = sorted.filter((member) => !isEndedAgent(member));
+      const primary = (active.length ? active : sorted).at(-1)!;
+      const revisions = Math.max(...members.map((member) => member.revisions));
+      return {
+        taskId,
+        primary,
+        members: sorted,
+        revisions,
+        rejected: primary.decision === "reject",
+      };
+    })
+    .sort((a, b) => creationOrder(a.members[0]!, b.members[0]!));
+}
+
+export type BoardPlanPartitions = {
+  hasPlanTasks: boolean;
+  tasks: PlanTask[];
+  totalActivePlanTasks: number;
+  completedPlanTasks: number;
+  agentsByPlan: Map<number, BoardAgent[]>;
+  otherAgents: BoardAgent[];
+};
+
+export function partitionBoardPlan(
+  plan: ConversationPlan | undefined,
+  agents: BoardAgent[],
+): BoardPlanPartitions {
+  const tasks = plan?.tasks ?? [];
+  const validPlanNumbers = new Set(tasks.map((task) => task.number));
+  const agentsByPlan = new Map<number, BoardAgent[]>();
+  const otherAgents: BoardAgent[] = [];
+  for (const agent of agents) {
+    if (agent.plan !== undefined && validPlanNumbers.has(agent.plan)) {
+      const list = agentsByPlan.get(agent.plan);
+      if (list) list.push(agent);
+      else agentsByPlan.set(agent.plan, [agent]);
+    } else {
+      otherAgents.push(agent);
+    }
+  }
+
+  return {
+    hasPlanTasks: tasks.length > 0,
+    tasks,
+    totalActivePlanTasks: tasks.filter((task) => task.state !== "cancelled")
+      .length,
+    completedPlanTasks: tasks.filter((task) => task.state === "done").length,
+    agentsByPlan,
+    otherAgents,
+  };
 }
 
 export function waitingDescription(

@@ -37,13 +37,26 @@ function maintainedMarkdownFiles(root) {
     .filter((file) => fs.existsSync(file));
 }
 
+// Antigravity CLI per-file rule cap (agy-customizations/docs/rules.md): files
+// over 24,000 bytes are truncated on line boundaries.
+const MAX_AGENTS_MD_BYTES = 24000;
+
 function retiredDocumentationErrors(root) {
-  return ["docs/history", "docs/implementation"]
+  const errors = ["docs/history", "docs/implementation"]
     .filter((name) => fs.existsSync(path.join(root, name)))
     .map(
       (name) =>
         `${name}: historical records belong in Git history, not maintained documentation`,
     );
+  const agents = path.join(root, "AGENTS.md");
+  if (fs.existsSync(agents)) {
+    const size = fs.statSync(agents).size;
+    if (size > MAX_AGENTS_MD_BYTES)
+      errors.push(
+        `AGENTS.md: ${size} bytes exceeds Antigravity CLI ${MAX_AGENTS_MD_BYTES}-byte per-file truncation limit`,
+      );
+  }
+  return errors;
 }
 
 const markdown = unified().use(remarkParse);
@@ -221,11 +234,16 @@ function runSelfTest() {
     execFileSync("git", ["add", "README.md"], { cwd: root });
     fs.unlinkSync(entry);
     fs.mkdirSync(path.join(root, "docs", "history"));
+    fs.writeFileSync(
+      path.join(root, "AGENTS.md"),
+      "x".repeat(MAX_AGENTS_MD_BYTES + 1),
+    );
     assert.equal(
       retiredDocumentationErrors(root).length,
-      1,
-      "reject historical documentation",
+      2,
+      "reject historical documentation and oversized AGENTS.md",
     );
+    fs.unlinkSync(path.join(root, "AGENTS.md"));
     assert.equal(
       maintainedMarkdownFiles(root).length,
       1,

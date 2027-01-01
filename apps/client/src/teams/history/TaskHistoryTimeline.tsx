@@ -1,13 +1,15 @@
-import { Fragment, useLayoutEffect, useRef } from "react";
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 import { cn } from "cn";
+import { CliIcon } from "../../CliIcon.tsx";
 import {
   NavList,
   NavListItem,
   NavListSection,
 } from "../../components/NavList.tsx";
 import { Badge } from "../../components/ui/badge.tsx";
+import { ChangeAmount } from "../ChangeAmount.tsx";
 import { useRecordedModelLabel } from "../context.tsx";
-import { difficultyKey, timeOf } from "../board-i18n.ts";
+import { compactNumber, elapsedTime, timeOf } from "../board-i18n.ts";
 import {
   agentName,
   kindLabel,
@@ -25,8 +27,25 @@ function previewText(preview: string) {
     .replace(/(\*\*|__|~~|`)(.+?)\1/gu, "$2");
 }
 
+export function wrapModelText(text: string): ReactNode {
+  const parts = text.split("/");
+  if (parts.length === 1) return text;
+  return parts.map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && (
+        <>
+          {"/"}
+          <wbr />
+        </>
+      )}
+      {part}
+    </Fragment>
+  ));
+}
+
 export function Timeline({
   data,
+  host,
   index,
   select,
   detail,
@@ -35,6 +54,7 @@ export function Timeline({
   language,
 }: {
   data: HistoryData;
+  host: string;
   index: number;
   select: (index: number) => void;
   detail: boolean;
@@ -62,19 +82,36 @@ export function Timeline({
             (item) => item.childId === entry.childId,
           );
           const candidate = person?.candidate ?? entry.candidate;
-          const heading = [
-            agentName(person, t, participants.length > 1),
-            candidate && (candidate.cliName || candidate.cli),
-            candidate && modelLabel(candidate),
-            data.legacyBodies &&
-              entry.difficulty &&
-              t("Difficulty {difficulty}").replace(
-                "{difficulty}",
-                t(difficultyKey(entry.difficulty)),
-              ),
-          ]
-            .filter(Boolean)
-            .join(" · ");
+          const multiple = participants.length > 1;
+          const roleHeading = agentName(person, t, multiple);
+          const ended =
+            !!person &&
+            (person.state === "finished" ||
+              person.state === "stopped" ||
+              person.state === "failed");
+          const workTime =
+            ended && person.workMs !== undefined
+              ? elapsedTime(person.workMs)
+              : undefined;
+          const cliName =
+            candidate?.cliName || person?.cli?.name || candidate?.cli;
+          const cliSummary =
+            person?.cli ??
+            (candidate && cliName
+              ? { id: candidate.cli, name: cliName }
+              : undefined);
+          const modelText = candidate ? modelLabel(candidate) : "";
+          const tokensText = person?.tokens
+            ? t("{count} tokens").replace(
+                "{count}",
+                compactNumber(person.tokens.input + person.tokens.output),
+              )
+            : undefined;
+          const hasChanges =
+            person?.changes !== undefined &&
+            (person.changes.added !== undefined ||
+              person.changes.removed !== undefined ||
+              person.changes.files !== undefined);
           const summary =
             entry.contentStatus === "available"
               ? previewText(entry.preview)
@@ -89,15 +126,57 @@ export function Timeline({
                   </p>
                 )}
               {previous?.childId !== entry.childId && (
-                <h3
-                  title={heading}
+                <div
                   className={cn(
-                    "truncate px-2 py-1 text-2xs font-semibold text-muted-foreground",
+                    "flex flex-col gap-0.5 px-2.5 pt-1 pb-1.5",
                     previous && "mt-3 border-t border-border pt-3",
                   )}
                 >
-                  {heading}
-                </h3>
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <h3 className="min-w-0 text-xs font-semibold text-foreground wrap-anywhere">
+                      {roleHeading}
+                    </h3>
+                    {multiple && person && (
+                      <TaskStatus
+                        status={taskStatus({
+                          status: person.state,
+                          decision: person.decision,
+                          stoppedBy: person.stoppedBy,
+                        })}
+                        t={t}
+                      />
+                    )}
+                    {workTime && (
+                      <time className="ml-auto shrink-0 text-2xs tabular-nums text-muted-foreground">
+                        {workTime}
+                      </time>
+                    )}
+                  </div>
+                  {cliName && (
+                    <div className="flex min-w-0 items-center gap-1 text-2xs text-foreground/85 wrap-anywhere [&>.cli-icon]:shrink-0">
+                      {cliSummary && (
+                        <CliIcon hostKey={host} cli={cliSummary} size={12} />
+                      )}
+                      <span>{cliName}</span>
+                    </div>
+                  )}
+                  {modelText && (
+                    <div className="min-w-0 text-2xs leading-snug text-muted-foreground wrap-anywhere">
+                      {wrapModelText(modelText)}
+                    </div>
+                  )}
+                  {(tokensText || hasChanges) && (
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-2xs tabular-nums text-muted-foreground">
+                      {tokensText && <span>{tokensText}</span>}
+                      {hasChanges && (
+                        <ChangeAmount
+                          changes={person!.changes!}
+                          language={language}
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
               <NavListItem
                 active={split && i === index}
@@ -144,10 +223,11 @@ export function Timeline({
                     )}
                     {entry.lineCount !== undefined && (
                       <span className="ml-auto">
-                        {t("{count} lines").replace(
-                          "{count}",
-                          String(entry.lineCount),
-                        )}
+                        {t(
+                          entry.lineCount === 1
+                            ? "{count} line"
+                            : "{count} lines",
+                        ).replace("{count}", String(entry.lineCount))}
                       </span>
                     )}
                   </span>

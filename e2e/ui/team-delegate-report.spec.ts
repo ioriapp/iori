@@ -49,6 +49,12 @@ test(
     );
     expect(delegation).toContain('"ok":true');
     const acceptedPrompts = (delegation.match(/ACTOR_PROMPT:/g) ?? []).length;
+    const expandBoard = page.getByRole("button", {
+      name: "Expand Board",
+      exact: true,
+    });
+    await expect(expandBoard).toHaveAttribute("aria-expanded", "false");
+    await expandBoard.click();
     const childRow = page
       .locator("[data-iori-child-id]")
       .filter({ hasText: "UI result" });
@@ -63,7 +69,7 @@ test(
       .locator("[data-iori-board-agent]")
       .filter({ hasText: "UI result" });
     const viewHistoryAndOpenChild = async () => {
-      const trigger = result.getByRole("button", { name: /UI result/ });
+      const trigger = result.getByTitle("Task history");
       await trigger.click();
       const history = taskHistory(page);
       await expect(
@@ -178,6 +184,13 @@ test(
     const childRow = page
       .locator("[data-iori-child-id]")
       .filter({ hasText: "No hooks child" });
+    await expect(childRow).toHaveCount(0);
+    const expandBoard = page.getByRole("button", {
+      name: "Expand Board",
+      exact: true,
+    });
+    await expandBoard.click();
+    await expect(expandBoard).toHaveCount(0);
     await expect(childRow).toBeVisible();
     await expect(childRow).toHaveAttribute("data-iori-child-state", "running");
     await expect(childRow).toContainText("Running");

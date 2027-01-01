@@ -1,7 +1,8 @@
 import {
   workTabSelection,
   workSessionIndent,
-  workChildIndent,
+  workTreeToggle,
+  workTreeToggleWidth,
   workSingleLine,
   workConversationButton,
   workConversationDetail,
@@ -11,6 +12,7 @@ import {
   workRowMenu,
   workRowAction,
 } from "../components/NavList.tsx";
+import { CollapsibleChevron } from "../components/ui/collapsible.tsx";
 import { ItemButton } from "../components/ui/item-button.tsx";
 import {
   LayoutDashboard,
@@ -65,6 +67,7 @@ import {
 } from "../terminal/terminal-disambiguation.ts";
 import { sessionStatus } from "../terminal/session-status.ts";
 import { teamActivity } from "./sidebar-organization.ts";
+import { conversationActivitySummary } from "./status-view-model.ts";
 import { terminalTitle } from "../workspace-panel.tsx";
 import { parentStateLabel, type NavigationProps } from "./types.ts";
 
@@ -94,6 +97,9 @@ export function SessionRow({
   onBoard,
   parentStartedAt,
   disconnected,
+  forceExpandChildren = false,
+  childrenExpanded = false,
+  onChildrenExpandedChange,
 }: {
   host: HostInfo;
   folder: FolderHistoryItem;
@@ -120,6 +126,9 @@ export function SessionRow({
   onBoard?: () => void;
   parentStartedAt?: number;
   disconnected: boolean;
+  forceExpandChildren?: boolean;
+  childrenExpanded?: boolean;
+  onChildrenExpandedChange?: (expanded: boolean) => void;
 }) {
   const activity = onBoard
     ? teamActivity(session, childrenOfParent)
@@ -136,6 +145,33 @@ export function SessionRow({
   const stateLabel = isConversation
     ? parentStateLabel(terminal, t, now)
     : undefined;
+  const activitySummary = isConversation
+    ? conversationActivitySummary(terminal)
+    : undefined;
+  const hasBusyChildren = Boolean(
+    isTeamParent &&
+    activity &&
+    (activity.waiting > 0 || activity.running > 0 || activity.failed > 0),
+  );
+  const exited = terminal.state === "exited" || terminal.state === "error";
+  const parentOwnIdle =
+    !exited &&
+    !terminal.cliResumePending &&
+    terminal.cliStatus?.state === "idle";
+  const displayStateLabel =
+    hasBusyChildren && parentOwnIdle
+      ? activitySummary
+        ? undefined
+        : activity!.waiting > 0
+          ? t("Needs input")
+          : activity!.running > 0
+            ? t("Running")
+            : undefined
+      : stateLabel;
+  const displayedChildren = mobileChildren
+    ? childrenOfParent.filter((child) => mobileChildren.includes(child))
+    : childrenOfParent;
+  const hasChildren = displayedChildren.length > 0;
   const isCurrent = terminal.id === activeTerminalId;
   const title = terminalTitle(terminal.title);
   const titleText = terminal.runCommand?.name ?? title;
@@ -149,7 +185,7 @@ export function SessionRow({
         ...new Set([
           displayName ?? conversationTitle,
           numberedTitle?.title === teamName ? undefined : teamName,
-          stateLabel,
+          displayStateLabel,
         ]),
       ]
         .filter(Boolean)
@@ -164,12 +200,16 @@ export function SessionRow({
   const sessionTitle =
     numberedTitle?.title ??
     (conversationTitle || (isTeamParent && teamName) || titleText);
-  const statusDot =
-    terminal.cliStatus || terminal.runCommand ? (
-      <SessionStateDot status={sessionStatus(terminal)} t={t} />
-    ) : (
-      <span className="size-3 shrink-0" aria-hidden="true" />
-    );
+  const rowStatus =
+    terminal.cliStatus || terminal.runCommand
+      ? sessionStatus(terminal)
+      : undefined;
+  const isUnread = Boolean(isConversation && rowStatus === "unread");
+  const statusDot = rowStatus ? (
+    <SessionStateDot status={rowStatus} t={t} />
+  ) : (
+    <span className="size-3 shrink-0" aria-hidden="true" />
+  );
   const cliIcon = (size: number) =>
     terminal.cli ? (
       <CliIcon hostKey={host.publicKey} cli={terminal.cli} size={size} />
@@ -188,17 +228,17 @@ export function SessionRow({
       {cliIcon(16)}
     </span>
   );
-  const exited = terminal.state === "exited" || terminal.state === "error";
   return (
     <SidebarMenuItem>
       <div
         className={cn(
-          "nav-session-row group/row relative flex items-center rounded-md text-compact",
+          "nav-session-row group/row relative flex scroll-my-10 items-center rounded-md text-compact",
           removing && "removal-disabled pointer-events-none opacity-50",
           isCurrent
             ? workTabSelection
             : !removing && "hover:bg-sidebar-accent/60",
         )}
+        data-iori-unread={isUnread ? "true" : undefined}
       >
         <ContextMenu>
           <ContextMenuTrigger asChild disabled={removing}>
@@ -212,7 +252,7 @@ export function SessionRow({
                       workSingleLine,
                     ],
                 workSessionIndent,
-                isCurrent && "font-semibold text-foreground",
+                (isCurrent || isUnread) && "font-semibold text-foreground",
               )}
               aria-current={isCurrent ? "page" : undefined}
               title={tooltip}
@@ -255,10 +295,11 @@ export function SessionRow({
                         twoLines
                         className={cn(
                           "nav-session-title min-w-0 flex-1",
-                          !isCurrent &&
-                            (isTeamParent
+                          isCurrent || isUnread
+                            ? "font-semibold text-foreground"
+                            : isTeamParent
                               ? "font-medium text-foreground/80"
-                              : "text-foreground/75"),
+                              : "text-foreground/75",
                         )}
                       />
                       <TerminalNumber value={numberedTitle?.displayNumber} />
@@ -274,12 +315,13 @@ export function SessionRow({
                     {isTeamParent && cliIcon(12)}
                     <span className="nav-child-model min-w-0 max-w-max flex-1 truncate">
                       {isTeamParent
-                        ? (conversationTitle && teamName) ||
+                        ? activitySummary ||
+                          (conversationTitle && teamName) ||
                           terminal.cli?.name ||
                           titleText
-                        : terminal.cli?.name}
+                        : activitySummary || terminal.cli?.name}
                     </span>
-                    {stateLabel && (
+                    {displayStateLabel && (
                       <>
                         <span aria-hidden="true">·</span>
                         <span
@@ -288,7 +330,7 @@ export function SessionRow({
                             exited && "nav-session-exited",
                           )}
                         >
-                          {stateLabel}
+                          {displayStateLabel}
                         </span>
                       </>
                     )}
@@ -474,45 +516,93 @@ export function SessionRow({
         )}
       </div>
       {onBoard && activity && (
-        <ItemButton
-          kind="row"
-          disabled={removing}
-          aria-current={boardSelected ? "page" : undefined}
-          aria-label={["Board", displayName ?? sessionTitle, started]
-            .filter(Boolean)
-            .join(" · ")}
+        <div
           className={cn(
-            // Match the shell row's icon-xs menu even at compact density.
-            "h-6 w-full items-center gap-1 rounded-md pr-1.5 text-xs text-sidebar-muted-foreground disabled:opacity-40",
-            workChildIndent,
-            workSingleLine,
+            "nav-board-row flex items-center rounded-md pl-11 [.nav-plain-folder_&]:pl-9",
             boardSelected
               ? [workTabSelection, "font-semibold text-foreground"]
               : !removing && "hover:bg-sidebar-accent/60",
           )}
-          onClick={onBoard}
         >
-          <LayoutDashboard
-            className={cn("size-4 shrink-0", boardSelected && "text-primary")}
-            aria-hidden="true"
-          />
-          Board
-          {(activity.running > 0 || activity.failed > 0) && (
-            <span className="min-w-0 truncate text-2xs font-normal">
-              {activity.running > 0 && (
-                <span>
-                  {t("Running")} {activity.running}
-                </span>
-              )}
-              {activity.running > 0 && activity.failed > 0 && " · "}
-              {activity.failed > 0 && (
-                <span className="text-status-failed-text">
-                  {t("Failed")} {activity.failed}
-                </span>
-              )}
-            </span>
+          {hasChildren && onChildrenExpandedChange ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className={workTreeToggle}
+              disabled={removing || forceExpandChildren}
+              aria-expanded={childrenExpanded}
+              aria-label={t(
+                childrenExpanded ? "Collapse {name}" : "Expand {name}",
+              ).replace("{name}", "Board")}
+              data-iori-action="board-children-toggle"
+              onClick={() => onChildrenExpandedChange(!childrenExpanded)}
+            >
+              <CollapsibleChevron open={childrenExpanded} />
+            </Button>
+          ) : (
+            <span
+              className={cn("shrink-0", workTreeToggleWidth)}
+              aria-hidden="true"
+            />
           )}
-        </ItemButton>
+          <ItemButton
+            kind="row"
+            disabled={removing}
+            aria-current={boardSelected ? "page" : undefined}
+            aria-label={["Board", displayName ?? sessionTitle, started]
+              .filter(Boolean)
+              .join(" · ")}
+            className={cn(
+              // Match the shell row's icon-xs menu even at compact density.
+              "h-6 min-w-0 flex-1 items-center gap-1 rounded-md pr-1.5 text-xs text-sidebar-muted-foreground disabled:opacity-40",
+              workSingleLine,
+              boardSelected && "font-semibold text-foreground",
+            )}
+            onClick={onBoard}
+          >
+            <LayoutDashboard
+              className={cn("size-4 shrink-0", boardSelected && "text-primary")}
+              aria-hidden="true"
+            />
+            Board
+            {terminal.teamPlan && (
+              <span className="shrink-0 text-2xs font-medium tabular-nums text-foreground/80">
+                {`${terminal.teamPlan.completed}/${terminal.teamPlan.total}`}
+              </span>
+            )}
+            {(activity.waiting > 0 ||
+              activity.running > 0 ||
+              activity.failed > 0) && (
+              <span className="min-w-0 truncate text-2xs font-normal">
+                {[
+                  activity.waiting > 0 && (
+                    <span key="waiting" className="text-status-waiting-text">
+                      {t("Needs input")} {activity.waiting}
+                    </span>
+                  ),
+                  activity.running > 0 && (
+                    <span key="running">
+                      {t("Running")} {activity.running}
+                    </span>
+                  ),
+                  activity.failed > 0 && (
+                    <span key="failed" className="text-status-failed-text">
+                      {t("Failed")} {activity.failed}
+                    </span>
+                  ),
+                ]
+                  .filter(Boolean)
+                  .map((part, index) => (
+                    <span key={index}>
+                      {index > 0 && " · "}
+                      {part}
+                    </span>
+                  ))}
+              </span>
+            )}
+          </ItemButton>
+        </div>
       )}
       {terminalError && (
         <p
@@ -525,10 +615,9 @@ export function SessionRow({
       <ChildRows
         {...childRows}
         isRemoving={(path) => removing || isRemoving(host.publicKey, path)}
-        children={
-          mobileChildren
-            ? childrenOfParent.filter((child) => mobileChildren.includes(child))
-            : childrenOfParent
+        children={displayedChildren}
+        childrenExpanded={
+          onBoard && onChildrenExpandedChange ? childrenExpanded : true
         }
         openBoardIfMissing={isMobile && Boolean(onBoard)}
       />

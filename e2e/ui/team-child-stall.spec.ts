@@ -53,6 +53,10 @@ test(
     const childRow = page
       .locator("[data-iori-child-id]")
       .filter({ hasText: "Stalled task" });
+    await expect(childRow).toHaveCount(0);
+    const toggle = page.locator('[data-iori-action="board-children-toggle"]');
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.click();
     await expect(childRow).toBeVisible();
     const childId = (await childRow.getAttribute("data-iori-child-id"))!;
 
@@ -67,6 +71,8 @@ test(
 
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page.locator('[data-iori-action="workspace-open-board"]').click();
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
     const boardAgent = page.locator(`[data-iori-board-agent="${childId}"]`);
     await expect(boardAgent).toBeVisible();
 
@@ -79,6 +85,8 @@ test(
     );
     await expect(boardAgent).toContainText("Running");
     await expect(boardAgent).not.toContainText("Not responding");
+    await expect(childRow).toHaveCount(0);
+    await toggle.click();
     await expect(childRow).toContainText("Running");
     await expect(childRow).not.toContainText("Not responding");
   },

@@ -38,6 +38,11 @@ const STATUS_META: Record<
     icon: "done",
     badgeVariant: "neutral",
   },
+  unread: {
+    labelKey: "Unread",
+    icon: "unread",
+    badgeVariant: "neutral",
+  },
   failed: {
     labelKey: "Failed",
     icon: "failed",

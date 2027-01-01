@@ -8,6 +8,7 @@ import {
   type BoardSummary,
   type ChildSummary,
   type CliUsage,
+  type RecordedCandidate,
   type RecordsData,
   type RecordsFilter,
   type TaskHistoryData,
@@ -63,10 +64,52 @@ interface TeamQuerySource {
   replyState(child: TeamChild): ChildSummary["state"];
 }
 
+function childWorkMs(
+  child: TeamChild,
+  workStarted: ReadonlyMap<string, number>,
+  now: number,
+): number | undefined {
+  if (child.firstStartedAt === undefined || child.workMs === undefined)
+    return undefined;
+  return child.workMs + Math.max(0, now - (workStarted.get(child.id) ?? now));
+}
+
 export class TeamQueries {
   readonly #source: TeamQuerySource;
   constructor(source: TeamQuerySource) {
     this.#source = source;
+  }
+  #resolveCliName(
+    child: TeamChild | undefined,
+    cliId: string | undefined,
+    existingCliName?: string,
+    archived?: ReturnType<HostStore["getFinalScreenMeta"]>,
+  ): string | undefined {
+    if (existingCliName) return existingCliName;
+    if (
+      child &&
+      cliId &&
+      child.candidate?.cli === cliId &&
+      child.candidate.cliName
+    )
+      return child.candidate.cliName;
+    const { store, terminals } = this.#source;
+    const liveCli =
+      child?.terminalId !== undefined
+        ? (terminals.summary(child.terminalId)?.cli ??
+          store.terminalCli(child.terminalId)?.cli)
+        : undefined;
+    if (liveCli && (!cliId || liveCli.id === cliId) && liveCli.name)
+      return liveCli.name;
+    const screen =
+      archived ??
+      (child?.terminalId !== undefined
+        ? store.getFinalScreenMeta(child.terminalId)
+        : undefined);
+    if (screen?.cliName && (!cliId || !screen.cliId || screen.cliId === cliId))
+      return screen.cliName;
+    if (cliId) return cliDefinitions.find((cli) => cli.id === cliId)?.name;
+    return undefined;
   }
   childSummary(
     child: TeamChild,
@@ -81,7 +124,7 @@ export class TeamQueries {
       ? store.getFinalScreenMeta(child.terminalId)
       : undefined;
     const cliId = archived?.cliId ?? child.candidate?.cli;
-    const cliName = child.candidate?.cliName || archived?.cliName;
+    const cliName = this.#resolveCliName(child, cliId, undefined, archived);
     const cli =
       terminal?.cli ??
       (child.terminalId
@@ -382,23 +425,18 @@ export class TeamQueries {
               candidate: child.candidate
                 ? {
                     ...child.candidate,
-                    cliName:
-                      child.candidate.cliName ||
-                      (child.terminalId
-                        ? (store.terminalCli(child.terminalId)?.cli.name ??
-                          store.getFinalScreenMeta(child.terminalId)?.cliName)
-                        : undefined),
+                    cliName: this.#resolveCliName(
+                      child,
+                      child.candidate.cli,
+                      child.candidate.cliName,
+                    ),
                   }
                 : undefined,
               createdAt: child.createdAt,
               startedAt: child.firstStartedAt,
               endedAt: child.endedAt,
               elapsedMs: child.elapsedMs,
-              workMs:
-                child.firstStartedAt === undefined || child.workMs === undefined
-                  ? undefined
-                  : child.workMs +
-                    Math.max(0, now - (workStarted.get(child.id) ?? now)),
+              workMs: childWorkMs(child, workStarted, now),
               tokens: child.tokens,
               changes: child.changes,
               terminalId: child.terminalId,
@@ -454,16 +492,92 @@ export class TeamQueries {
     };
   }
   taskEvents(params: TeamParamsByMethod["teams.task.events"]) {
-    const { store, children, replyState } = this.#source;
+    const { store, terminals, children, workStarted, replyState } =
+      this.#source;
+    const now = Date.now();
     const page = store.queryTaskEvents(params.taskId, params);
+    const fillCandidate = (
+      child: TeamChild | undefined,
+      candidate: RecordedCandidate | undefined,
+      archived?: ReturnType<HostStore["getFinalScreenMeta"]>,
+    ) => {
+      if (!candidate || candidate.cliName) return candidate;
+      const cliName = this.#resolveCliName(
+        child && child.candidate?.cli === candidate.cli ? child : undefined,
+        candidate.cli,
+        undefined,
+        archived?.cliId === candidate.cli ? archived : undefined,
+      );
+      return cliName ? { ...candidate, cliName } : candidate;
+    };
     for (const participant of page.participants) {
       const child = children.get(participant.childId);
-      if (child) participant.state = replyState(child);
+      if (!child) continue;
+      participant.state = replyState(child);
+      const terminal = child.terminalId
+        ? terminals.summary(child.terminalId)
+        : undefined;
+      const archived = child.terminalId
+        ? store.getFinalScreenMeta(child.terminalId)
+        : undefined;
+      participant.candidate = fillCandidate(
+        child,
+        participant.candidate,
+        archived,
+      );
+      const cliId =
+        archived?.cliId ?? participant.candidate?.cli ?? child.candidate?.cli;
+      const cliName = this.#resolveCliName(
+        child,
+        cliId,
+        participant.candidate?.cliName,
+        archived,
+      );
+      const cli =
+        terminal?.cli ??
+        (child.terminalId
+          ? store.terminalCli(child.terminalId)?.cli
+          : undefined) ??
+        (cliId && cliName ? { id: cliId, name: cliName } : undefined);
+      if (cli) participant.cli = withCurrentCliIcon(cli);
+      if (
+        participant.state === "finished" ||
+        participant.state === "stopped" ||
+        participant.state === "failed"
+      ) {
+        const workMs = childWorkMs(child, workStarted, now);
+        if (workMs !== undefined) participant.workMs = workMs;
+      }
+    }
+    for (const event of [...page.events, ...page.undatedEvents]) {
+      const child = children.get(event.childId);
+      const archived = child?.terminalId
+        ? store.getFinalScreenMeta(child.terminalId)
+        : undefined;
+      event.candidate = fillCandidate(child, event.candidate, archived);
     }
     const current = children.get(
       this.#source.tasks.get(params.taskId)?.currentChild ?? "",
     );
     if (current) page.task.status = replyState(current);
+    const roleChild =
+      current ??
+      (page.participants.length
+        ? children.get(page.participants.at(-1)!.childId)
+        : undefined);
+    if (roleChild) {
+      const conversation = this.#source.conversations.get(
+        roleChild.conversation,
+      );
+      const role =
+        roleChild.role ??
+        (conversation
+          ? store
+              .readTeamCurrent(conversation.teamId)
+              ?.saved.roles.find((r) => r.id === roleChild.roleId)
+          : undefined);
+      if (!role?.split) delete page.task.difficulty;
+    }
     return page;
   }
   async taskHistory(id: string, childId?: string): Promise<TaskHistoryData> {
@@ -525,12 +639,12 @@ export class TeamQueries {
     for (const event of events) {
       if (!event.candidate || event.candidate.cliName) continue;
       const child = this.#source.children.get(event.child);
-      if (!child?.terminalId || child.candidate?.cli !== event.candidate.cli)
-        continue;
-      const cliName =
-        child.candidate.cliName ??
-        store.getFinalScreenMeta(child.terminalId)?.cliName ??
-        store.terminalCli(child.terminalId)?.cli.name;
+      const cliName = this.#resolveCliName(
+        child && child.candidate?.cli === event.candidate.cli
+          ? child
+          : undefined,
+        event.candidate.cli,
+      );
       if (cliName) event.candidate = { ...event.candidate, cliName };
     }
     events.sort((a, b) => a.at - b.at);

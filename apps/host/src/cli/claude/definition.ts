@@ -1,4 +1,4 @@
-import { listClaudeSessions } from "./sessions.ts";
+import { listClaudeSessions, readClaudeSessionTitle } from "./sessions.ts";
 import { sessionContext } from "../worktree-context.ts";
 import { monitorUsage } from "./usage.ts";
 import { teamCommandPermissions } from "./team-permissions.ts";
@@ -139,6 +139,7 @@ export const code: CliCode = {
     return "claude-file-changed";
   },
   listSessions: listClaudeSessions,
+  sessionTitle: ({ session, cwd }) => readClaudeSessionTitle(session, cwd),
   worktreeContext: {
     hook: sessionContext,
     role: { names: ["--append-system-prompt-file", "--append-system-prompt"] },

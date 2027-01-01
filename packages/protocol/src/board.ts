@@ -1,5 +1,5 @@
 import type { ChildSummary, Difficulty } from "./teams.ts";
-import type { CliUsage, UsageWindowSelection } from "./cli.ts";
+import type { CliSummary, CliUsage, UsageWindowSelection } from "./cli.ts";
 import type { TerminalSummary } from "./terminal.ts";
 
 export type Changes = { added?: number; removed?: number; files?: number };
@@ -188,6 +188,10 @@ export type TaskParticipant = TaskDecision & {
   isLiveTerminal: boolean;
   stoppedBy?: ChildSummary["stoppedBy"];
   failure?: string;
+  cli?: CliSummary;
+  workMs?: number;
+  tokens?: TokenUsage;
+  changes?: Changes;
 };
 
 export type TaskAttachmentMeta = {
@@ -237,6 +241,7 @@ export type TaskEventsData = {
   task: TaskDecision &
     Pick<TaskRecord, "id" | "plan" | "title"> & {
       roleName?: string;
+      difficulty?: Difficulty;
       status: ChildSummary["state"];
     };
   participants: TaskParticipant[];

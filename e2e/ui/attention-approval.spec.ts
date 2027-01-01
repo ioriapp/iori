@@ -13,7 +13,7 @@ import {
 } from "./fixtures/test.ts";
 
 test(
-  "子の承認待ちをAttentionから開いて回答する",
+  "子の承認待ちをPCのAttentionポップオーバーから開いて回答する",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     const childCli = "approval-actor";
@@ -86,9 +86,20 @@ test(
     const attention = page.locator('[data-iori-action="attention-open"]');
     await expect(attention).toBeEnabled();
     await attention.click();
-    const terminal = visibleTerminal(page);
-    const child = await terminalId(terminal);
+    const { terminals } = await app.request("terminal.list", {});
+    const child = terminals.find((entry) => entry.teamChild)!.id;
     expect(child).not.toBe(parent);
+    const card = page
+      .getByRole("region", { name: "Attention" })
+      .locator(`[data-iori-attention-terminal="${child}"]`);
+    await expect(card).toContainText("Approval task");
+    await expect(visibleTerminal(page)).toHaveAttribute(
+      "data-iori-terminal-id",
+      parent,
+    );
+    await card.getByRole("button", { name: /Approval task/ }).click();
+    const terminal = visibleTerminal(page);
+    await expect(terminal).toHaveAttribute("data-iori-terminal-id", child);
     await app.terminalText(child, "LIFECYCLE_APPROVAL");
     await sendLine(terminal, "yes");
     await app.terminalText(child, 'LIFECYCLE_REQUEST:"yes"');
@@ -149,6 +160,11 @@ test(
     const attention = page.locator('[data-iori-action="attention-open"]');
     await expect(attention).toBeEnabled();
     await attention.click();
+    const card = page
+      .getByRole("region", { name: "Attention" })
+      .locator(`[data-iori-attention-terminal="${id}"]`);
+    await expect(card).toContainText(cli);
+    await card.getByRole("button", { name: new RegExp(cli) }).click();
     await expect(visibleTerminal(page)).toHaveAttribute(
       "data-iori-terminal-id",
       id,
@@ -228,6 +244,119 @@ async function allowElsewhere(app: App, terminalId: string) {
     decision: "allow",
   });
 }
+
+test(
+  "PCのAttentionポップオーバーから承認を直接許可・拒否できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await registerApprovalCli(app);
+    await app.open(page);
+    await openFolder(page, app);
+    await launch(page, "claude");
+    const terminal = visibleTerminal(page);
+    const id = await terminalId(terminal);
+    await app.terminalText(id, "APPROVAL_READY");
+    const attention = page.locator('[data-iori-action="attention-open"]');
+    const card = () =>
+      page
+        .getByRole("region", { name: "Attention" })
+        .locator(`[data-iori-attention-terminal="${id}"]`);
+    await app.input(
+      id,
+      JSON.stringify({ id: "allow", command: "echo allow-me" }) + "\r",
+    );
+    await expect(attention).toContainText("1");
+    await attention.click();
+    await expect(card()).toContainText("echo allow-me");
+    await expect(
+      card().getByRole("button", { name: "Deny", exact: true }),
+    ).toBeEnabled();
+    await card().getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(card().getByRole("status")).toHaveText("Allowed");
+    await expect(attention).toBeDisabled();
+    await app.input(
+      id,
+      JSON.stringify({ id: "deny", command: "echo deny-me" }) + "\r",
+    );
+    await expect(attention).toContainText("1");
+    await attention.click();
+    await expect(card()).toContainText("echo deny-me");
+    await card().getByRole("button", { name: "Deny", exact: true }).click();
+    await expect(card().getByRole("status")).toHaveText("Denied");
+    await expect(attention).toBeDisabled();
+  },
+);
+
+test(
+  "PCで単独CLIの未確認失敗をAttentionから開くと消え、一覧の失敗表示は残る",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const cli = "failure-actor";
+    const script = fileURLToPath(
+      new URL("../../verification/host/lifecycle-cli.mjs", import.meta.url),
+    );
+    const saved = await app.request("cli.definition.save", {
+      definition: JSON.stringify({
+        schema: 1,
+        id: cli,
+        name: cli,
+        command: {
+          shell: `'${process.execPath}' '${script}' --action failure`,
+        },
+        hooks: {
+          format: "claude-settings",
+          file: join(app.folder, "failure-settings.json"),
+          sessionId: "session_id",
+          rules: [
+            { event: "SessionStart", state: "idle" },
+            { event: "UserPromptSubmit", state: "active" },
+            {
+              event: "StopFailure",
+              state: "done",
+              outcome: "failure",
+              failure: ["error"],
+            },
+          ],
+        },
+      }),
+    });
+    expect(saved).toHaveProperty("cliId", cli);
+    await app.open(page);
+    await openFolder(page, app);
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page
+      .locator('[data-iori-view="workspace-start"]')
+      .getByRole("button", { name: cli, exact: true })
+      .click();
+    const id = await terminalId(visibleTerminal(page));
+    await app.terminalText(id, "LIFECYCLE_READY:");
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.locator('[data-iori-action="workspace-open-files"]').click();
+    await app.input(id, "first request\r");
+    const attention = page.locator('[data-iori-action="attention-open"]');
+    const row = page.locator(`[data-iori-terminal-row="${id}"]`);
+    await expect(attention).toBeEnabled();
+    await expect(attention).toContainText("1");
+    await expect(
+      row.getByRole("img", { name: "Failed", exact: true }),
+    ).toBeVisible();
+    await attention.click();
+    const card = page
+      .getByRole("region", { name: "Attention" })
+      .locator(`[data-iori-attention-terminal="${id}"]`);
+    await expect(card).toContainText("Failed");
+    await expect(card).toContainText("Model unavailable");
+    await card.getByRole("button", { name: /Failed/ }).click();
+    await expect(visibleTerminal(page)).toHaveAttribute(
+      "data-iori-terminal-id",
+      id,
+    );
+    await expect(attention).toBeDisabled();
+    await expect(
+      row.getByRole("img", { name: "Failed", exact: true }),
+    ).toBeVisible();
+  },
+);
 
 test(
   "別のデバイスと回答が重なってもスマホに案内と同じTerminalの次の承認待ちが表示される",
@@ -448,6 +577,43 @@ test(
     await expect(add).toBeEnabled();
     await expect(create).toBeEnabled();
     await deny.tap();
+    await expect(card.getByRole("status")).toHaveText("Denied");
+  },
+);
+
+test(
+  "PCのAttentionポップオーバーは切断中も直前の承認待ちを保持して回答を無効にする",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await registerApprovalCli(app);
+    await app.open(page);
+    await openFolder(page, app);
+    await launch(page, "claude");
+    const id = await terminalId(visibleTerminal(page));
+    await app.terminalText(id, "APPROVAL_READY");
+    await app.input(
+      id,
+      JSON.stringify({ id: "offline-pc", command: "echo offline-pc" }) + "\r",
+    );
+    const attention = page.locator('[data-iori-action="attention-open"]');
+    await expect(attention).toContainText("1");
+    await attention.click();
+    const card = page
+      .getByRole("region", { name: "Attention" })
+      .locator(`[data-iori-attention-terminal="${id}"]`);
+    const allow = card.getByRole("button", { name: "Allow", exact: true });
+    const deny = card.getByRole("button", { name: "Deny", exact: true });
+    await expect(card).toContainText("echo offline-pc");
+    await expect(allow).toBeEnabled();
+    await expect(deny).toBeEnabled();
+    await app.setOffline(true);
+    await expect(card).toContainText("Disconnected");
+    await expect(allow).toBeDisabled();
+    await expect(deny).toBeDisabled();
+    await app.setOffline(false);
+    await expect(allow).toBeEnabled();
+    await expect(deny).toBeEnabled();
+    await deny.click();
     await expect(card.getByRole("status")).toHaveText("Denied");
   },
 );

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { cn } from "cn";
 import type { TerminalApprovalResponse } from "@iori/protocol";
 import { MobileAttentionRow } from "./MobileAttentionRow.tsx";
 import {
@@ -81,19 +82,34 @@ export function MobileAttentionSection({
   attention: { rows, unanswered, retain, visible },
   connectedHosts,
   onOpen,
+  popover = false,
   t,
 }: {
   attention: ReturnType<typeof useMobileAttention>;
   connectedHosts: readonly string[];
   onOpen: (item: MobileAttentionItem) => void;
+  popover?: boolean;
   t: (key: string) => string;
 }) {
   if (!rows.length) return null;
   let approvalCount = 0;
   return (
-    <section aria-label={t("Attention")} className="@container shrink-0 px-3">
-      <div className="flex min-h-10 items-center gap-2">
-        <h2 className="font-heading text-base font-semibold">
+    <section
+      aria-label={t("Attention")}
+      className={cn("@container shrink-0 px-3", popover && "pb-0.5")}
+    >
+      <div
+        className={cn(
+          "flex items-center gap-2",
+          popover ? "min-h-8 pb-1.5" : "min-h-10",
+        )}
+      >
+        <h2
+          className={cn(
+            "font-heading font-semibold",
+            popover ? "text-sm" : "text-base",
+          )}
+        >
           {t("Attention")}
         </h2>
         <span className="text-xs tabular-nums text-muted-foreground">

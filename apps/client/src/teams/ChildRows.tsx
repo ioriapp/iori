@@ -40,7 +40,11 @@ import { StatusDot } from "../components/StatusDot.tsx";
 import { CliIcon } from "../CliIcon.tsx";
 import { RepeatedOutputLabel } from "../RepeatedOutput.tsx";
 import { MiddleEllipsis } from "../MiddleEllipsis.tsx";
-import { childRank, childStatus } from "./children.ts";
+import {
+  childRank,
+  childStatus,
+  visibleChildrenWhenCollapsed,
+} from "./children.ts";
 import { formatCapacityReasons } from "./usage-limits.ts";
 import { isStalledCliStatus, useTick } from "../CliStatus.tsx";
 import { childFailure, elapsedTime, endedSummary } from "./board-i18n.ts";
@@ -107,6 +111,8 @@ export function isEndedChild(child: ChildSummary) {
 export type ChildRowsProps = ChildRowProps & {
   expanded: boolean;
   onExpandedChange: (expanded: boolean) => void;
+  /** Whether all children under the Board row are expanded (defaults to true). */
+  childrenExpanded?: boolean;
 };
 
 const childHeading = cn(
@@ -129,6 +135,7 @@ export function ChildRows(props: ChildRowsProps) {
     branches,
     expanded,
     onExpandedChange,
+    childrenExpanded = true,
   } = props;
   const editorActions = useExternalEditorActions(props.hostKey, t);
   const now = useTick(
@@ -408,6 +415,12 @@ export function ChildRows(props: ChildRowsProps) {
   };
 
   if (children.length === 0) return null;
+
+  if (!childrenExpanded) {
+    const visible = visibleChildrenWhenCollapsed(children, activeTerminalId);
+    if (visible.length === 0) return null;
+    return <div className="nav-children">{grouped(visible)}</div>;
+  }
 
   return (
     <div className="nav-children">

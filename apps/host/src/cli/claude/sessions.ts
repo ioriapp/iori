@@ -105,6 +105,20 @@ async function metadata(
   };
 }
 
+export async function readClaudeSessionTitle(
+  session: import("@iori/protocol").CliSession,
+  cwd?: string,
+): Promise<string | undefined> {
+  if (session.file) {
+    const info = await lstat(session.file).catch(() => undefined);
+    if (info?.isFile())
+      return (await metadata(session.file, info.mtimeMs).catch(() => undefined))
+        ?.title;
+  }
+  const rows = await listClaudeSessions({ cwd, limit: 100 }).catch(() => []);
+  return rows.find((row) => row.sessionId === session.id)?.title;
+}
+
 export async function listClaudeSessions({
   cwd,
   limit,

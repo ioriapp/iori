@@ -1,4 +1,4 @@
-import type { ChildSummary, Difficulty } from "@iori/protocol";
+import type { ChildSummary, Difficulty, PlanActivity } from "@iori/protocol";
 import { translator } from "../i18n.ts";
 
 export function boardTranslator(t: (key: string) => string, language: string) {
@@ -92,6 +92,161 @@ export function timeOf(at: number, language: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+export function clockTimeOf(at: number, language: string) {
+  return new Intl.DateTimeFormat(language, {
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(at);
+}
+
+export function activityDateKey(at: number) {
+  const date = new Date(at);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+export function activityDateLabel(at: number, language: string) {
+  return new Intl.DateTimeFormat(language, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  }).format(at);
+}
+
+export type ActivityEventIconKind =
+  | "goal"
+  | "add"
+  | "cancel"
+  | "done"
+  | "progress"
+  | "started"
+  | "reset"
+  | "updated";
+
+export type DescribedPlanActivity = {
+  icon: ActivityEventIconKind;
+  subject?: string;
+  label: string;
+  body?: string;
+  isGoal: boolean;
+};
+
+export function describePlanActivity(
+  event: PlanActivity,
+  t: (key: string) => string,
+): DescribedPlanActivity {
+  const subject =
+    event.task !== undefined
+      ? t("Task {number}").replace("{number}", String(event.task))
+      : undefined;
+
+  if (event.kind === "goal") {
+    return {
+      icon: "goal",
+      label: event.previousGoal
+        ? t("board.activity.goalUpdated")
+        : t("board.activity.goalSet"),
+      body: event.text,
+      isGoal: true,
+    };
+  }
+  if (event.kind === "add") {
+    return {
+      icon: "add",
+      subject,
+      label: t("Added"),
+      body: event.title,
+      isGoal: false,
+    };
+  }
+  if (event.kind === "cancel") {
+    return {
+      icon: "cancel",
+      subject,
+      label: t("Cancelled"),
+      body: event.reason,
+      isGoal: false,
+    };
+  }
+  if (event.state === "done") {
+    const body = [event.title, event.checkpoint].filter(Boolean).join(" · ");
+    return {
+      icon: "done",
+      subject,
+      label: t("Done"),
+      body: body || undefined,
+      isGoal: false,
+    };
+  }
+  if (event.state === "cancelled") {
+    return {
+      icon: "cancel",
+      subject,
+      label: t("Cancelled"),
+      body: event.reason,
+      isGoal: false,
+    };
+  }
+  if (event.state === "pending") {
+    const body = [event.title, event.checkpoint].filter(Boolean).join(" · ");
+    return {
+      icon: "reset",
+      subject,
+      label: t("board.activity.reset"),
+      body: body || undefined,
+      isGoal: false,
+    };
+  }
+  if (event.checkpoint) {
+    const body = [event.title, event.checkpoint].filter(Boolean).join(" · ");
+    return {
+      icon: "progress",
+      subject,
+      label: t("board.activity.progressUpdated"),
+      body: body || undefined,
+      isGoal: false,
+    };
+  }
+  if (event.state === "in_progress" || event.by === "host") {
+    return {
+      icon: "started",
+      subject,
+      label: t("board.activity.started"),
+      body: event.title,
+      isGoal: false,
+    };
+  }
+  return {
+    icon: "updated",
+    subject,
+    label: t("board.activity.updated"),
+    body: event.title ?? event.text,
+    isGoal: false,
+  };
+}
+
+export type ActivityDateGroup = {
+  key: string;
+  at: number;
+  items: { event: PlanActivity; sourceIndex: number }[];
+};
+
+export function groupActivityByDate(
+  activity: readonly PlanActivity[],
+): ActivityDateGroup[] {
+  const groups: ActivityDateGroup[] = [];
+  for (let sourceIndex = 0; sourceIndex < activity.length; sourceIndex += 1) {
+    const event = activity[sourceIndex]!;
+    const key = activityDateKey(event.at);
+    const last = groups.at(-1);
+    if (last && last.key === key) {
+      last.items.push({ event, sourceIndex });
+    } else {
+      groups.push({ key, at: event.at, items: [{ event, sourceIndex }] });
+    }
+  }
+  return groups;
 }
 
 export function recordMeasurement(

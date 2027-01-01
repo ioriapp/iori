@@ -8,7 +8,7 @@ import { hooks } from "./hooks.ts";
 import { object } from "../hooks.ts";
 import { monitorUsage } from "./usage.ts";
 import { prepareSession } from "./session.ts";
-import { listOpenCodeSessions } from "./sessions.ts";
+import { listOpenCodeSessions, readOpenCodeSessionTitle } from "./sessions.ts";
 // Session extraction and resume argv adapted from Orca agent-session-resume.ts
 // and agent-resume-argv.ts; MIT license: ../ORCA-LICENSE.txt.
 // The name, command, launch arguments and resume are in definition.json.
@@ -34,6 +34,8 @@ export const code: CliCode = {
   prepareSession,
   listSessionsNeedsVersion: true,
   listSessions: listOpenCodeSessions,
+  sessionTitle: ({ session, version }) =>
+    readOpenCodeSessionTitle(session.id, version),
   launchArguments: (version) => (isV2(version) ? ["--standalone"] : []),
   teamArguments: (launch, file) => [
     ...file.permission,

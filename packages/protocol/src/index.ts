@@ -117,6 +117,7 @@ export type {
   TerminalSnapshot,
   TerminalSize,
   TerminalState,
+  TeamPlanSummary,
   TerminalSummary,
   TerminalRunCommand,
   TerminalViewAttributes,

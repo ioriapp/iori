@@ -19,7 +19,7 @@
   </picture>
 </p>
 
-Work continues on the Host when you close the app. **Attention** collects pending approvals, unanswered questions, and tasks with no available candidate. You can switch the interface to Japanese.
+Work continues on the Host when you close the app. **Attention** collects pending approvals, unanswered questions, tasks with no available candidate, and unconfirmed failures. You can switch the interface to Japanese.
 
 On your phone, use the extra keys below the terminal and attach images. Enable [Web Push](guides/self-hosted-webui.md#push-notifications) to receive notifications when the WebUI is closed. Under **Settings → This browser → Display → Row height**, choose **Small**, **Medium** (the default), or **Large**.
 

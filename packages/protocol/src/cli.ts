@@ -1033,6 +1033,8 @@ export interface CliStatus {
   response?: string;
   outcome?: "failure";
   failure?: string;
+  /** False while the user has not yet seen this failure. */
+  seen?: boolean;
   /** Work still running after a CLI response, as reported by its hooks. */
   backgroundTasks?: { command?: string; description?: string }[];
   activity?:
@@ -1148,6 +1150,7 @@ export function parseCliStatus(value: unknown): CliStatus | undefined {
     ...(typeof input.failure === "string"
       ? { failure: notificationText(input.failure) }
       : {}),
+    ...(typeof input.seen === "boolean" ? { seen: input.seen } : {}),
   };
 }
 

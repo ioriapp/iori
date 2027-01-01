@@ -433,21 +433,26 @@ export function useWorkspaceTabs({
       summary: TerminalSummary,
       groupId?: string,
       direction: DropDirection = "within",
-      launch?: { startTabId?: string },
+      launch?: { startTabId?: string; activeAtStart?: string },
     ) => {
       if (!selectedTarget) return;
+      let preserveOtherActiveTab = false;
       if (launch) {
+        const snapshot = workspace.getSnapshot();
+        preserveOtherActiveTab =
+          !isMobile &&
+          launch.activeAtStart !== undefined &&
+          snapshot.activeTabId !== "" &&
+          snapshot.activeTabId !== launch.activeAtStart;
         if (
           launch.startTabId &&
-          workspace
-            .getSnapshot()
-            .tabs.some(
-              (tab) => tab.kind === "start" && tab.id === launch.startTabId,
-            )
+          snapshot.tabs.some(
+            (tab) => tab.kind === "start" && tab.id === launch.startTabId,
+          )
         ) {
           const id =
             terminalWorkspaceTab(
-              workspace.getSnapshot(),
+              snapshot,
               selectedTarget.host.publicKey,
               summary.id,
             )?.id ?? terminalTabId(summary.id);
@@ -489,8 +494,10 @@ export function useWorkspaceTabs({
           summary.id,
         )?.id ?? terminalTabId(summary.id);
       if (workspace.getSnapshot().tabs.some((tab) => tab.id === id)) {
-        showPanel(id);
-        requestFocus(id);
+        if (!preserveOtherActiveTab) {
+          showPanel(id);
+          requestFocus(id);
+        }
         return;
       }
       addTab(
@@ -537,6 +544,7 @@ export function useWorkspaceTabs({
       const cwd = cwdOverride ?? target.cwd;
       const hostKey = target.host.publicKey;
       const startedIn = layoutScope.current;
+      const activeAtStart = workspace.getSnapshot().activeTabId;
       setTerminalError("");
       const reportFailure = () => {
         if (layoutScope.current === startedIn)
@@ -580,7 +588,9 @@ export function useWorkspaceTabs({
             terminal,
             groupId,
             direction,
-            cli?.sessionId && !startTabId ? undefined : { startTabId },
+            cli?.sessionId && !startTabId
+              ? undefined
+              : { startTabId, activeAtStart },
           );
           setShellPickerOpen(false);
         }
@@ -600,6 +610,7 @@ export function useWorkspaceTabs({
       openTerminal,
       selectedTarget,
       setShellPickerOpen,
+      workspace,
     ],
   );
 
@@ -649,6 +660,7 @@ export function useWorkspaceTabs({
       const cwd = target.cwd;
       const hostKey = target.host.publicKey;
       const startedIn = layoutScope.current;
+      const activeAtStart = workspace.getSnapshot().activeTabId;
       setTerminalError("");
       const reportFailure = () => {
         if (layoutScope.current === startedIn)
@@ -668,7 +680,10 @@ export function useWorkspaceTabs({
         const terminal = result.result.terminal;
         applyTerminalEventFor(hostKey, { type: "terminal.created", terminal });
         if (layoutScope.current === startedIn) {
-          openTerminal(terminal, groupId, direction, { startTabId });
+          openTerminal(terminal, groupId, direction, {
+            startTabId,
+            activeAtStart,
+          });
           setShellPickerOpen(false);
         }
       } catch {
@@ -687,6 +702,7 @@ export function useWorkspaceTabs({
       openTerminal,
       selectedTarget,
       setShellPickerOpen,
+      workspace,
     ],
   );
 

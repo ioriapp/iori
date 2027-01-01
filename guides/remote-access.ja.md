@@ -11,7 +11,7 @@ AndroidやiPhoneでは[セルフホスト WebUI](self-hosted-webui.ja.md)を使�
    - **ノートPCを閉じたあとも使う場合**は、先に[常時起動のサーバーにHostをインストール](getting-started.ja.md#iori-clientから-ssh-でインストールする)し、そのHostを選びます。
    - **手元のPCを起動したまま使う場合**は、そのPCのHostを選びます。Clientを閉じてもWebUIは動作しますが、PCのスリープ中や電源オフの間は接続できません。
 
-   「Tailscale Serve（おすすめ）」を選び、WebUIを動かすマシンで[常時転送](self-hosted-webui.ja.md#1-tailscale-serve-で-https-を設定する)を設定します。必要なら同じマシンのHostを追加する項目にチェックを入れ、「インストールして招待」を選びます。
+   「Tailscale Serve（おすすめ）」を選び、WebUIを動かすマシンで[常時転送](self-hosted-webui.ja.md#1-tailscale-serve-で-https-を設定する)を設定して「インストールして招待」を選びます（選んだHostはWebUIに自動で追加されます）。
 
    Linux ARM64やDockerを使う場合は、Clientでのセットアップの代わりに[常時転送を設定](self-hosted-webui.ja.md#1-tailscale-serve-で-https-を設定する)し、[Docker Compose](self-hosted-webui.ja.md#docker-compose)で起動し、[ブラウザの招待を発行](self-hosted-webui.ja.md#最初のブラウザを登録する)します。
 

@@ -26,6 +26,7 @@ const {
   isInteractiveChildTerminal,
   isPreviewableImage,
   loadHistory,
+  pendingLabel,
   readAttachmentImage,
   readThrough,
   hasMore,
@@ -381,4 +382,101 @@ test("添付の追加読み込みと全文コピーで空行と改行を維持�
   assert.equal(end.truncated, true);
   assert.equal(hasMore(end), false);
   assert.deepEqual(starts, [1, 3, 4]);
+});
+
+test("報告・質問・判定済みのタスクでは委譲・引き継ぎのキャンセル表示を出さず、未応答のキャンセルでは残す", async () => {
+  const t = translator("en");
+  const base: TaskMessageEvent = {
+    eventId: "delegated",
+    seq: 1,
+    childId: "first",
+    at: 100,
+    kind: "delegated",
+    sender: "orchestrator",
+    preview: "Check",
+    contentStatus: "available",
+    deliveryStatus: "cancelled",
+    attachments: [],
+  };
+  const run = async (index: TaskEventsData) => {
+    const request = (async () => ({
+      ok: true,
+      result: index,
+    })) as HistoryRequest;
+    return loadHistory(request, target, signal);
+  };
+
+  // Unanswered stopped/cancelled delegation keeps Cancelled.
+  const unanswered = await run({
+    task: { id: target.taskId, title: target.title, status: "stopped" },
+    participants: [],
+    events: [base],
+    undatedEvents: [],
+    hasMore: false,
+    revision: 1,
+    orchestratorAvailable: false,
+  });
+  assert.equal(pendingLabel(unanswered.entries[0]!, t), "Cancelled");
+
+  // Report received from the same child hides Cancelled on delegated.
+  const reported = await run({
+    task: { id: target.taskId, title: target.title, status: "reported" },
+    participants: [],
+    events: [
+      base,
+      {
+        ...base,
+        eventId: "report",
+        seq: 2,
+        kind: "report",
+        sender: "child",
+        deliveryStatus: undefined,
+      },
+    ],
+    undatedEvents: [],
+    hasMore: false,
+    revision: 1,
+    orchestratorAvailable: false,
+  });
+  assert.equal(pendingLabel(reported.entries[0]!, t), undefined);
+
+  // Question received from the same child hides Cancelled on handoff.
+  const questioned = await run({
+    task: { id: target.taskId, title: target.title, status: "question" },
+    participants: [],
+    events: [
+      { ...base, kind: "handoff" },
+      {
+        ...base,
+        eventId: "question",
+        seq: 2,
+        kind: "question",
+        sender: "child",
+        deliveryStatus: undefined,
+      },
+    ],
+    undatedEvents: [],
+    hasMore: false,
+    revision: 1,
+    orchestratorAvailable: false,
+  });
+  assert.equal(pendingLabel(questioned.entries[0]!, t), undefined);
+
+  // Task with a decision hides Cancelled on delegated/handoff.
+  const decided = await run({
+    task: {
+      id: target.taskId,
+      title: target.title,
+      status: "finished",
+      decision: "accept",
+    },
+    participants: [],
+    events: [base, { ...base, eventId: "handoff", seq: 2, kind: "handoff" }],
+    undatedEvents: [],
+    hasMore: false,
+    revision: 1,
+    orchestratorAvailable: false,
+  });
+  assert.equal(pendingLabel(decided.entries[0]!, t), undefined);
+  assert.equal(pendingLabel(decided.entries[1]!, t), undefined);
 });

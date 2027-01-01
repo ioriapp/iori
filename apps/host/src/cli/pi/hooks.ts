@@ -122,7 +122,7 @@ export default function(pi) {
   pi.on('model_select', (event, ctx) => { model = ctx.model ?? event.model; post('model_select'); });
   pi.on('before_agent_start', event => {
     running = true; response = undefined; failed = false; errorMessage = undefined; stopReason = undefined;
-    post('before_agent_start');
+    post('before_agent_start', typeof event?.prompt === 'string' ? {prompt:event.prompt} : {});
     const context = process.env.IORI_CLI_HOOK_ENV_CONTEXT;
     if (context && process.env.IORI_CLI_HOOK_ENV_CLI === 'pi') return {systemPrompt: event.systemPrompt + '\\n\\n' + context};
   });

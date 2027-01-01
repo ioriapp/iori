@@ -29,6 +29,7 @@ export function assignedCandidate(candidate: Candidate): AssignedCandidate {
     id: candidate.id,
     ...(options ? { options } : {}),
     cli: candidate.cli,
+    ...(candidate.cliName ? { cliName: candidate.cliName } : {}),
     ...(candidate.model ? { model: candidate.model } : {}),
     ...(candidate.effort ? { effort: candidate.effort } : {}),
     ...(candidate.serviceTier ? { serviceTier: candidate.serviceTier } : {}),

@@ -81,6 +81,27 @@ async function createWorktreeWithChild(
   return { path, id };
 }
 
+async function delegateVisibleWorktree(
+  page: Page,
+  app: App,
+  parentId: string,
+  sidebar: Locator,
+  worktree: string,
+  title: string,
+  expandBoard: boolean,
+) {
+  await delegateToWorktree(app, parentId, worktree, title);
+  if (expandBoard)
+    await page
+      .getByRole("button", { name: "Expand Board", exact: true })
+      .click();
+  const child = sidebar.getByRole("button", {
+    name: new RegExp(`${title}.*Worker`),
+  });
+  await expect(child).toBeVisible();
+  await expect(child).toBeEnabled();
+}
+
 async function openRemoval(page: Page, path: string, mobile: boolean) {
   const worktree = page.locator(
     `[data-iori-worktree-path=${JSON.stringify(path)}]`,
@@ -101,6 +122,9 @@ function worktreeJourney(mobile: boolean) {
     );
     await app.terminalText(id, "ACTOR_HOOK:working");
     await sidebar(page, mobile);
+    await page
+      .getByRole("button", { name: "Expand Board", exact: true })
+      .click();
     await expect(
       page.locator("[data-iori-child-id]").filter({ hasText: "Owned child" }),
     ).toBeVisible();
@@ -260,17 +284,20 @@ test(
 
     const sidebar = page.locator('[data-sidebar="sidebar"]');
     const newTitle = "New worktree child";
-    for (const [worktree, title] of [
+    for (const [index, [worktree, title]] of [
       ["main", "Main worktree child"],
       ["existing", "Existing worktree child"],
       ["new", newTitle],
-    ]) {
-      await delegateToWorktree(app, parentId, worktree, title);
-      const child = sidebar.getByRole("button", {
-        name: new RegExp(`${title}.*Worker`),
-      });
-      await expect(child).toBeVisible();
-      await expect(child).toBeEnabled();
+    ].entries()) {
+      await delegateVisibleWorktree(
+        page,
+        app,
+        parentId,
+        sidebar,
+        worktree,
+        title,
+        index === 0,
+      );
     }
     const { children } = await app.request("teams.children", { cwd: feature });
     const cwd = children.find((child) => child.title === newTitle)?.cwd;
@@ -482,6 +509,9 @@ test(
     git(other, "config", "user.email", "ui@localhost");
     const { path } = await createWorktreeWithChild(page, app, mobile, other);
     await sidebar(page, mobile);
+    await page
+      .getByRole("button", { name: "Expand Board", exact: true })
+      .click();
     await expect(
       page.getByRole("button", { name: /Owned child.*Worker/ }),
     ).toBeEnabled();
@@ -537,6 +567,9 @@ test(
       removeCommand: "echo child-cleanup",
     });
     const { path } = await createWorktreeWithChild(page, app, false, other);
+    await page
+      .getByRole("button", { name: "Expand Board", exact: true })
+      .click();
     await expect(
       page.locator("[data-iori-child-id]").filter({ hasText: "Owned child" }),
     ).toBeVisible();

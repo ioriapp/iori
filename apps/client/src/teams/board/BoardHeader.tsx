@@ -1,20 +1,38 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from "react";
+import { cn } from "cn";
 import { MessageSquare, MoreHorizontal, Users } from "lucide-react";
 import type {
-  BoardAgent,
   BoardConversation,
   Changes,
+  ForgeStatus,
   TerminalSummary,
 } from "@iori/protocol";
+import { ForgeMarks } from "../../ForgeMarks.tsx";
+import { FORGE_MARKS_CLASS } from "../../navigation/WorktreeItem.tsx";
 import { RepeatedOutputLabel } from "../../RepeatedOutput.tsx";
 import { ParentSessionMenuItems } from "../ParentSessionMenuItems.tsx";
 import { keepDialogFocus } from "../editor/EditorPrimitives.tsx";
 import {
   DropdownMenu,
-  DropdownMenuTrigger,
   DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
-import { StatusIndicator } from "../../components/StatusIndicator.tsx";
+import { CollapsibleChevron } from "../../components/ui/collapsible.tsx";
 import { Button } from "../../components/ui/button.tsx";
+import { ItemButton } from "../../components/ui/item-button.tsx";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "../../components/ui/popover.tsx";
 import {
   Select,
   SelectContent,
@@ -23,45 +41,177 @@ import {
   SelectValue,
 } from "../../components/ui/select.tsx";
 import { ChangeAmount } from "../ChangeAmount.tsx";
-import { compactNumber, recordMeasurement } from "../board-i18n.ts";
-import { agentIndicatorStatus, summarizeAgentStates } from "./board-state.tsx";
+import { AgentFailureDetail } from "./BoardAgentRow.tsx";
+import { formatUpdatedAgo } from "./board-state.tsx";
+
+const GOAL_CLAMP_LINES = 15;
+
+export function BoardStickyHeader({
+  conversation,
+  activeParent,
+  teamName,
+  completedTasks,
+  totalTasks,
+  t,
+  onOpenConversation,
+}: {
+  conversation: BoardConversation;
+  activeParent?: TerminalSummary;
+  teamName: string;
+  completedTasks: number;
+  totalTasks: number;
+  t: (key: string) => string;
+  onOpenConversation: (terminalId: string) => void;
+}) {
+  const goal = conversation.plan?.goal;
+  const firstLine =
+    goal
+      ?.split(/\r?\n/u)
+      .find((line) => line.trim().length > 0)
+      ?.trim() ??
+    goal?.trim() ??
+    "";
+  const fallbackTitle =
+    teamName || conversation.name || activeParent?.title || "";
+
+  return (
+    <div
+      data-iori-board-sticky-header=""
+      className="w-full border-b border-border bg-background/95 px-4 backdrop-blur-xs @3xl:px-6"
+    >
+      <div className="mx-auto flex h-9 w-full max-w-240 items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          {goal ? (
+            <Popover>
+              <PopoverTrigger asChild>
+                <ItemButton
+                  kind="inline"
+                  data-iori-action="board-sticky-goal"
+                  title={goal}
+                  className="max-w-full min-w-0 rounded-xs py-1 text-left text-xs font-medium text-foreground transition-colors hover:underline hover:underline-offset-3"
+                >
+                  <span className="block truncate">{firstLine}</span>
+                </ItemButton>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                aria-label={t("Goal")}
+                className="max-h-72 w-[min(36rem,calc(100vw-2rem))] overflow-y-auto"
+              >
+                <p className="text-sm leading-relaxed whitespace-pre-wrap text-foreground wrap-anywhere">
+                  {goal}
+                </p>
+              </PopoverContent>
+            </Popover>
+          ) : (
+            <span className="block truncate text-xs font-medium text-foreground">
+              {fallbackTitle}
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {totalTasks > 0 && (
+            <span className="text-xs tabular-nums text-muted-foreground">
+              <span aria-hidden="true">
+                {completedTasks}/{totalTasks}
+              </span>
+              <span className="sr-only">
+                {t("{completed} of {total} done")
+                  .replace("{completed}", String(completedTasks))
+                  .replace("{total}", String(totalTasks))}
+              </span>
+            </span>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-iori-action="board-sticky-open-conversation"
+            onClick={() =>
+              onOpenConversation(activeParent?.id ?? conversation.terminalId)
+            }
+          >
+            <MessageSquare className="size-3" aria-hidden="true" />
+            {t("Open conversation")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function BoardHeader({
+  headerRef,
   host,
+  cwd,
   parents,
+  activeParent,
   conversations,
   conversation,
   teamName,
-  agents,
   completedTasks,
   totalTasks,
   changeTotal,
-  measuredAgents,
+  forgeStatus,
+  now,
   language,
   t,
   onSelectConversation,
   onOpenConversation,
+  onOpenGit,
+  onOpenPr,
+  onOpenCi,
   onEditTeam,
 }: {
+  headerRef?: RefObject<HTMLElement | null>;
   host: string;
+  cwd: string;
   parents: TerminalSummary[];
+  activeParent?: TerminalSummary;
   conversations: BoardConversation[];
   conversation: BoardConversation;
   teamName: string;
-  agents: BoardAgent[];
   completedTasks: number;
   totalTasks: number;
   changeTotal?: Changes;
-  measuredAgents: BoardAgent[];
+  forgeStatus?: ForgeStatus;
+  now: number;
   language: string;
   t: (key: string) => string;
   onSelectConversation: (id: string) => void;
   onOpenConversation: (terminalId: string) => void;
+  onOpenGit: (cwd: string) => void;
+  onOpenPr?: () => void;
+  onOpenCi?: () => void;
   onEditTeam: (teamId: string) => void;
 }) {
-  const parent = parents.find(
-    (item) => item.teamConversation === conversation.id,
-  );
+  const [expandGoal, setExpandGoal] = useState(false);
+  const [goalOverflow, setGoalOverflow] = useState(false);
+  const goalText = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const element = goalText.current;
+    if (!element) return;
+    const measure = () => {
+      const lineHeight = Number.parseFloat(
+        getComputedStyle(element).lineHeight,
+      );
+      setGoalOverflow(
+        lineHeight > 0 &&
+          element.scrollHeight > lineHeight * GOAL_CLAMP_LINES + 2,
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [conversation.plan?.goal]);
+  useEffect(() => {
+    setExpandGoal(false);
+  }, [conversation.plan?.goal]);
+
+  const parent =
+    activeParent ??
+    parents.find((item) => item.teamConversation === conversation.id);
   const labels = conversations.map((item) => {
     const terminal = parents.find(
       (entry) => entry.teamConversation === item.id,
@@ -75,171 +225,228 @@ export function BoardHeader({
     });
     return { item, terminal, start };
   });
-  const statusCounts = summarizeAgentStates(agents);
-  const totalTokens = measuredAgents.reduce(
-    (sum, agent) => sum + agent.tokens!.input + agent.tokens!.output,
-    0,
+  const plan = conversation.plan;
+  const parentFailed =
+    parent?.cliStatus?.state === "done" &&
+    parent.cliStatus.outcome === "failure";
+  const parentResumePending = Boolean(parent?.cliResumePending);
+  const showForge = Boolean(
+    (forgeStatus?.pullRequest || forgeStatus?.checks) && (onOpenPr || onOpenCi),
   );
-  const tokenSummary =
-    measuredAgents.length > 0
-      ? recordMeasurement(
-          t("{count} tokens").replace("{count}", compactNumber(totalTokens)),
-          measuredAgents.length,
-          agents.length,
-          language,
-        )
-      : undefined;
 
   return (
-    <header className="shrink-0 bg-background">
-      <div className="flex items-start justify-between gap-2 px-4 pt-2.5 pb-1.5 @3xl:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {conversations.length > 1 && (
-            <Select
-              value={conversation.id}
-              onValueChange={onSelectConversation}
-            >
-              <SelectTrigger
-                aria-label={t("Conversation")}
-                className="max-w-full min-w-0 [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:truncate"
+    <header
+      ref={headerRef}
+      className="shrink-0 border-b border-border bg-background px-4 pt-2.5 pb-3 @3xl:px-6"
+    >
+      <div className="mx-auto w-full max-w-240">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {conversations.length > 1 && (
+              <Select
+                value={conversation.id}
+                onValueChange={onSelectConversation}
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="max-w-[calc(100vw-2rem)]">
-                {labels.map(({ item, terminal, start }) => {
-                  const duplicate = labels.some(
-                    (other) =>
-                      other.item.id !== item.id && other.start === start,
-                  );
-                  const title = duplicate
-                    ? item.plan?.goal ||
-                      terminal?.teamGoal ||
-                      item.name ||
-                      terminal?.title
-                    : undefined;
-                  const label = [
-                    ...new Set([
-                      duplicate
-                        ? (terminal?.cli?.name ?? item.name)
-                        : item.name,
-                      start,
-                      title,
-                    ]),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ");
-                  return (
-                    <SelectItem
-                      key={item.id}
-                      value={item.id}
-                      className="whitespace-normal wrap-anywhere"
-                    >
-                      <span title={label}>{label}</span>
-                    </SelectItem>
-                  );
-                })}
-              </SelectContent>
-            </Select>
-          )}
-          <Button
-            variant="outline"
-            data-iori-action="board-open-conversation"
-            onClick={() =>
-              onOpenConversation(parent?.id ?? conversation.terminalId)
-            }
-          >
-            <MessageSquare className="size-3.5" aria-hidden="true" />
-            {t("Open conversation")}
-          </Button>
-          {parent && (
-            <RepeatedOutputLabel
-              host={host}
-              terminalId={parent.id}
-              t={t}
-              showOrchestrator
-            />
-          )}
-          {teamName && (
+                <SelectTrigger
+                  aria-label={t("Conversation")}
+                  className="max-w-full min-w-0 [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:truncate"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="max-w-[calc(100vw-2rem)]">
+                  {labels.map(({ item, terminal, start }) => {
+                    const duplicate = labels.some(
+                      (other) =>
+                        other.item.id !== item.id && other.start === start,
+                    );
+                    const title = duplicate
+                      ? item.plan?.goal ||
+                        terminal?.teamGoal ||
+                        item.name ||
+                        terminal?.title
+                      : undefined;
+                    const label = [
+                      ...new Set([
+                        duplicate
+                          ? (terminal?.cli?.name ?? item.name)
+                          : item.name,
+                        start,
+                        title,
+                      ]),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <SelectItem
+                        key={item.id}
+                        value={item.id}
+                        className="whitespace-normal wrap-anywhere"
+                      >
+                        <span title={label}>{label}</span>
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            )}
             <Button
-              variant="ghost"
-              className="max-w-full min-w-0"
-              data-iori-action="board-edit-team"
-              aria-label={`${t("Edit team")}: ${teamName}`}
-              onClick={() => onEditTeam(conversation.teamId)}
+              variant="outline"
+              data-iori-action="board-open-conversation"
+              onClick={() =>
+                onOpenConversation(parent?.id ?? conversation.terminalId)
+              }
             >
-              <Users className="size-3.5" aria-hidden="true" />
-              <span className="truncate">{teamName}</span>
+              <MessageSquare className="size-3.5" aria-hidden="true" />
+              {t("Open conversation")}
             </Button>
-          )}
-        </div>
-        {parent && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={t("More actions")}
-                data-iori-action="board-menu"
+            {showForge && (
+              <span
+                className={cn(
+                  "inline-flex shrink-0 items-center",
+                  FORGE_MARKS_CLASS,
+                )}
               >
-                <MoreHorizontal aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" onCloseAutoFocus={keepDialogFocus}>
-              <ParentSessionMenuItems
-                dropdown
-                hostKey={host}
+                <ForgeMarks
+                  status={forgeStatus}
+                  t={t}
+                  onOpenPr={() => onOpenPr?.()}
+                  onOpenCi={() => onOpenCi?.()}
+                />
+              </span>
+            )}
+            {changeTotal && (
+              <ChangeAmount
+                changes={changeTotal}
+                language={language}
+                onClick={() => onOpenGit(cwd)}
+                className="rounded-xs text-xs [@media(pointer:coarse)]:min-h-10"
+              />
+            )}
+            {parent && (
+              <RepeatedOutputLabel
+                host={host}
                 terminalId={parent.id}
                 t={t}
+                showOrchestrator
               />
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-      </div>
+            )}
+          </div>
+          {(parent || conversation.teamId) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("More actions")}
+                  data-iori-action="board-menu"
+                >
+                  <MoreHorizontal aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                onCloseAutoFocus={keepDialogFocus}
+              >
+                {conversation.teamId && (
+                  <DropdownMenuItem
+                    data-iori-action="board-edit-team"
+                    onSelect={() => onEditTeam(conversation.teamId)}
+                  >
+                    <Users className="size-3.5" aria-hidden="true" />
+                    {teamName
+                      ? `${t("Edit team")} (${teamName})`
+                      : t("Edit team")}
+                  </DropdownMenuItem>
+                )}
+                {parent && (
+                  <ParentSessionMenuItems
+                    dropdown
+                    hostKey={host}
+                    terminalId={parent.id}
+                    t={t}
+                  />
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b border-border px-4 pb-2 text-xs tabular-nums @3xl:px-6">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          {totalTasks > 0 && (
-            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-              <span className="font-medium text-foreground">Plan</span>
+        {plan?.goal && (
+          <div className="relative mt-2.5">
+            <p
+              ref={goalText}
+              className={cn(
+                "text-sm leading-relaxed whitespace-pre-wrap text-foreground wrap-anywhere",
+                goalOverflow && !expandGoal && "line-clamp-15",
+              )}
+            >
+              {plan.goal}
+            </p>
+            {goalOverflow && (
+              <ItemButton
+                kind="inline"
+                aria-expanded={expandGoal}
+                onClick={() => setExpandGoal((open) => !open)}
+                className="mt-1 inline-flex items-center gap-1 text-left text-2xs text-muted-foreground underline underline-offset-3 transition-colors hover:text-foreground [@media(pointer:coarse)]:min-h-10"
+              >
+                <CollapsibleChevron open={expandGoal} />
+                {t(expandGoal ? "Show less" : "Show all")}
+              </ItemButton>
+            )}
+          </div>
+        )}
+
+        {totalTasks > 0 && (
+          <div className="mt-2.5 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
               <span>
                 {t("{completed} of {total} done")
                   .replace("{completed}", String(completedTasks))
                   .replace("{total}", String(totalTasks))}
               </span>
-            </span>
-          )}
-          <span className="hidden items-center gap-1.5 text-muted-foreground desktop:@xl:inline-flex">
-            <span className="font-medium text-foreground">Agents</span>
-            <span>{agents.length}</span>
-          </span>
-          {statusCounts.map(({ state, count }) => {
-            const indicator = agentIndicatorStatus(state);
-            return (
+              {plan?.updatedAt !== undefined && (
+                <span>{formatUpdatedAgo(now - plan.updatedAt, language)}</span>
+              )}
+            </div>
+            <div
+              className="h-1 overflow-hidden rounded-sm bg-muted"
+              role="progressbar"
+              aria-label="Plan"
+              aria-valuemin={0}
+              aria-valuemax={totalTasks}
+              aria-valuenow={completedTasks}
+            >
               <span
-                key={state}
-                className="inline-flex items-center gap-1.5 text-muted-foreground"
-              >
-                <StatusIndicator
-                  status={indicator}
-                  animated={indicator === "running"}
-                  label={t(state)}
-                  showTitle={false}
-                />
-                <span>{t(state)}</span>
-                <span className="font-medium text-foreground">{count}</span>
-              </span>
-            );
-          })}
-        </div>
+                className="block h-full w-full origin-left scale-x-(--plan-progress) bg-status-running transition-transform motion-reduce:transition-none"
+                style={
+                  {
+                    "--plan-progress": String(completedTasks / totalTasks),
+                  } as CSSProperties
+                }
+              />
+            </div>
+          </div>
+        )}
 
-        {(changeTotal || tokenSummary) && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-            {changeTotal && (
-              <ChangeAmount changes={changeTotal} language={language} />
-            )}
-            {tokenSummary && (
-              <span title={t("Tokens (input + output)")}>{tokenSummary}</span>
+        {parentFailed && (
+          <AgentFailureDetail
+            failure={parent.cliStatus?.failure}
+            t={t}
+            className="mt-2.5"
+          />
+        )}
+
+        {parentResumePending && (
+          <div
+            role="status"
+            data-iori-board-parent-status="resume-pending"
+            className="mt-2.5 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-2.5 py-1.5 text-xs text-foreground"
+          >
+            {t(
+              parent?.cliResumeReason === "exit"
+                ? "The CLI has exited"
+                : "The CLI was interrupted",
             )}
           </div>
         )}

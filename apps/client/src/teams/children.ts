@@ -8,6 +8,9 @@ import {
 } from "@iori/protocol";
 import { connection } from "../connection.ts";
 import { isStalledCliStatus } from "../CliStatus.tsx";
+import { isProblemChild } from "../navigation/status-view-model.ts";
+
+export { isProblemChild };
 
 // The visible list merges the snapshot with events that arrived while it was
 // loading. Keep their identities separately for the initial notification seed.
@@ -244,6 +247,17 @@ export function childCliStatus(child: ChildSummary): CliStatus {
     since: child.startedAt ?? 0,
     ...(status.state === "failed" ? { outcome: "failure" } : {}),
   };
+}
+
+export function visibleChildrenWhenCollapsed(
+  children: readonly ChildSummary[],
+  activeTerminalId?: string,
+): ChildSummary[] {
+  return children.filter(
+    (child) =>
+      isProblemChild(child) ||
+      Boolean(activeTerminalId && child.terminalId === activeTerminalId),
+  );
 }
 
 export function childRank(

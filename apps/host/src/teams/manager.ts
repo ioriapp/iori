@@ -59,7 +59,7 @@ import {
   needsResume,
 } from "./child-lifecycle.ts";
 import { TeamQueries } from "./queries.ts";
-import { applyPlanCommand, startPlanTask } from "./plan.ts";
+import { applyPlanCommand, planSummaryChanged, startPlanTask } from "./plan.ts";
 import {
   assignmentRole,
   chooseCandidate,
@@ -2052,7 +2052,10 @@ export class TeamManager {
           (this.#planRevisions.get(conversation.id) ?? 0) + 1,
         );
         this.store.putTeamConversation(conversation);
-        if ((plan.goal ?? "") !== (current.goal ?? ""))
+        if (
+          (plan.goal ?? "") !== (current.goal ?? "") ||
+          planSummaryChanged(current, plan)
+        )
           this.terminals.refreshSummary(conversation.terminalId);
       }
       return ok(text, plan);
@@ -2149,10 +2152,13 @@ export class TeamManager {
         ? await this.#run(enqueue, current.id)
         : await enqueue();
       const task = this.#tasks.get(child.task)!;
-      const plan = startPlanTask(conversation.plan, command.plan, Date.now());
+      const previousPlan = conversation.plan;
+      const plan = startPlanTask(previousPlan, command.plan, Date.now());
       if (plan !== conversation.plan) {
         conversation.plan = plan;
         this.store.putTeamConversation(conversation);
+        if (planSummaryChanged(previousPlan, plan))
+          this.terminals.refreshSummary(conversation.terminalId);
       }
       this.#delegating.add(child.id);
       try {
@@ -2881,7 +2887,14 @@ export class TeamManager {
       }
       if (!child.resumeFile) {
         child.role = role;
-        child.candidate = assignedCandidate(allocation.candidate);
+        const cliName =
+          allocation.candidate.cliName ||
+          cliDefinitions.find((cli) => cli.id === allocation.candidate!.cli)
+            ?.name;
+        child.candidate = assignedCandidate({
+          ...allocation.candidate,
+          ...(cliName ? { cliName } : {}),
+        });
         child.teamVersion = team.version;
       }
       delete child.waiting;

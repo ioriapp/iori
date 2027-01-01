@@ -126,7 +126,7 @@ test(
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page.locator('[data-iori-action="workspace-open-files"]').click();
     const row = page.locator(`[data-iori-terminal-row="${id}"]`);
-    const done = row.getByRole("img", { name: "Done", exact: true });
+    const done = row.getByRole("img", { name: "Unread", exact: true });
     const active = row.getByRole("img", { name: "Running", exact: true });
     const work = async (name: string) => {
       await app.input(

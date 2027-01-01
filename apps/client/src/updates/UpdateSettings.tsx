@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "cn";
+import { sidebarOrder } from "@iori/protocol";
 import { Ellipsis, ExternalLink } from "lucide-react";
 import { Spinner } from "../components/ui/spinner.tsx";
 import { failureMessage } from "../settings/web-setup/actions.ts";
@@ -44,7 +45,7 @@ import { changeChannel, prepare, useBatch, type Item } from "./batch.ts";
 import { Instructions } from "./Instructions.tsx";
 import { StopDialog } from "./StopDialog.tsx";
 
-function useItems(t: Translate, development = false) {
+function useItems(t: Translate, development = false, hostOrder?: string[]) {
   const state = useSyncExternalStore(
     connection.subscribe,
     connection.getSnapshot,
@@ -52,45 +53,46 @@ function useItems(t: Translate, development = false) {
   const { channels, options, available, web, webHostKeys, latest } =
     useClientUpdate();
   const localChannels = useLocalHostChannels();
-  const hosts: Item[] = (state.initial?.hosts ?? []).map((initial) => {
-    const key = initial.publicKey;
-    const host = state.observedHosts[key] ?? initial;
-    const release = hostRelease(host, channels, localChannels[key]);
-    const offline =
-      !state.connectedHosts.includes(key) || connection.isRevoked(key);
-    const colocated = host.coLocatedWebUi;
-    const id = connection.connectionIdOf(key);
-    const webKey = id && webHostKeys?.[id];
-    const currentWeb = !!(
-      native.isProductWeb &&
-      !offline &&
-      (!webKey || !web?.webPublicKey || webKey === web.webPublicKey) &&
-      colocated?.installed &&
-      colocated.publicUrl?.replace(/\/$/, "") === location.origin
-    );
-    return {
-      key,
-      host,
-      name: host.hostName,
-      offline,
-      channel: release.channel,
-      current: host.version,
-      notes: release.latest?.notesUrl,
-      source: currentWeb,
-      unknown:
-        !host.version ||
-        !release.latest ||
-        !!(colocated?.installed && !colocated.version),
-      updateHost: release.updateHost,
-      updateWeb: release.updateWeb,
-      target:
-        !offline &&
-        !inProgress(state.removals[key]?.status) &&
-        release.available
-          ? release.latest?.version
-          : undefined,
-    };
-  });
+  const compareHosts = sidebarOrder(hostOrder ?? []);
+  const hosts: Item[] = [...(state.initial?.hosts ?? [])]
+    .sort((a, b) => compareHosts(a.publicKey, b.publicKey))
+    .map((initial) => {
+      const key = initial.publicKey;
+      const host = state.observedHosts[key] ?? initial;
+      const release = hostRelease(host, channels, localChannels[key]);
+      const offline =
+        !state.connectedHosts.includes(key) || connection.isRevoked(key);
+      const colocated = host.coLocatedWebUi;
+      const webKey = webHostKeys?.[key];
+      const currentWeb = !!(
+        native.isProductWeb &&
+        (!webKey || !web?.webPublicKey || webKey === web.webPublicKey) &&
+        colocated?.installed &&
+        colocated.publicUrl?.replace(/\/$/, "") === location.origin
+      );
+      return {
+        key,
+        host,
+        name: host.hostName,
+        offline,
+        channel: release.channel,
+        current: host.version,
+        notes: release.latest?.notesUrl,
+        source: currentWeb,
+        unknown:
+          !host.version ||
+          !release.latest ||
+          !!(colocated?.installed && !colocated.version),
+        updateHost: release.updateHost,
+        updateWeb: release.updateWeb,
+        target:
+          !offline &&
+          !inProgress(state.removals[key]?.status) &&
+          release.available
+            ? release.latest?.version
+            : undefined,
+      };
+    });
   const items: Item[] = [];
   if (!native.isProductWeb && options)
     items.push({
@@ -120,11 +122,7 @@ function useItems(t: Translate, development = false) {
               : web.latest) ?? undefined)
           : undefined,
     });
-  return [...items, ...hosts].sort(
-    (a, b) =>
-      Number(!!a.offline) - Number(!!b.offline) ||
-      Number(!!b.target) - Number(!!a.target),
-  );
+  return [...items, ...hosts];
 }
 
 export function SettingsUpdateMark({
@@ -165,6 +163,7 @@ const errors: Record<string, string> = {
 export function UpdateSettings({
   language,
   t,
+  hostOrder,
   receiveDevelopmentVersions,
   onDevelopmentVersionsChange,
   preferenceError,
@@ -173,6 +172,7 @@ export function UpdateSettings({
 }: {
   language: string;
   t: Translate;
+  hostOrder?: string[];
   receiveDevelopmentVersions: boolean;
   onDevelopmentVersionsChange: (value: boolean) => void;
   preferenceError?: ReactNode;
@@ -180,7 +180,7 @@ export function UpdateSettings({
   focusKey?: string;
 }) {
   const update = useClientUpdate();
-  const items = useItems(t, receiveDevelopmentVersions);
+  const items = useItems(t, receiveDevelopmentVersions, hostOrder);
   const operations = useHostOperations();
   const batch = useBatch();
   const [instructions, setInstructions] = useState<HTMLButtonElement>();
@@ -360,6 +360,9 @@ export function UpdateSettings({
                 ref={focusKey === key ? focus : undefined}
                 tabIndex={-1}
                 data-iori-update-host={host?.publicKey}
+                data-iori-update-source={
+                  pc ? "client" : web ? "web" : undefined
+                }
                 className="flex min-w-0 flex-col gap-2 py-3 outline-offset-2 focus:outline-2 focus:outline-ring"
               >
                 <div className="flex min-w-0 flex-wrap items-center gap-2">

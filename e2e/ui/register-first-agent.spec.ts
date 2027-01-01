@@ -52,12 +52,12 @@ test(
     // Keep the CLI's real input in flight while the Files tab is selected.
     await app.input(id, JSON.stringify({ id: "done", hook: "Stop" }) + "\r");
     await expect(
-      tab.getByRole("img", { name: "Done", exact: true }),
+      tab.getByRole("img", { name: "Unread", exact: true }),
     ).toBeVisible();
     await tab.click();
     await app.terminalText(id, "ACTOR_HOOK:done");
     await expect(
-      tab.getByRole("img", { name: "Done", exact: true }),
+      tab.getByRole("img", { name: "Unread", exact: true }),
     ).toHaveCount(0);
   },
 );

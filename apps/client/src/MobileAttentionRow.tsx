@@ -14,8 +14,28 @@ import { NameEllipsis } from "./reading/PathEllipsis.tsx";
 import { CliElapsed, CliStateDot } from "./CliStatus.tsx";
 import { Button } from "./components/ui/button.tsx";
 import { connection } from "./connection.ts";
-import type { HeldApproval, MobileAttentionItem } from "./mobile-attention.ts";
+import {
+  isUnseenFailure,
+  type HeldApproval,
+  type MobileAttentionItem,
+} from "./mobile-attention.ts";
 import type { CliApproval, TerminalApprovalResponse } from "@iori/protocol";
+
+function offsetTopWithin(element: HTMLElement, ancestor: HTMLElement): number {
+  const layoutTop = (node: HTMLElement) => {
+    let y = 0;
+    let current: HTMLElement | null = node;
+    while (current) {
+      y += current.offsetTop;
+      current =
+        current.offsetParent instanceof HTMLElement
+          ? current.offsetParent
+          : null;
+    }
+    return y;
+  };
+  return layoutTop(element) - layoutTop(ancestor);
+}
 
 export function MobileAttentionRow({
   item,
@@ -68,8 +88,7 @@ export function MobileAttentionRow({
       pressed.current = null;
       return;
     }
-    const top =
-      buttons.getBoundingClientRect().top - section.getBoundingClientRect().top;
+    const top = offsetTopWithin(buttons, section);
     const last = previous.current;
     previous.current = { index: approvalPosition, top };
     if (!last || (last.index <= approvalPosition && last.top === top)) return;
@@ -153,12 +172,15 @@ export function MobileAttentionRow({
     }
   }
   const tool = approval?.tool ?? detail?.tool;
+  const unseenFailure = !item.blockedChild && isUnseenFailure(terminal);
   const label = t(
-    item.blockedChild
-      ? "No available candidate"
-      : detail?.kind === "question"
-        ? "Question"
-        : "Approval",
+    unseenFailure
+      ? "Failed"
+      : item.blockedChild
+        ? "No available candidate"
+        : detail?.kind === "question"
+          ? "Question"
+          : "Approval",
   );
   return (
     <article
@@ -167,7 +189,9 @@ export function MobileAttentionRow({
       className={cn(
         "mb-2.5 rounded-md border p-3 text-sm",
         connected
-          ? "border-status-waiting-border bg-status-waiting-bg"
+          ? unseenFailure
+            ? "border-status-failed-border bg-status-failed-bg"
+            : "border-status-waiting-border bg-status-waiting-bg"
           : "border-border bg-muted/40 text-muted-foreground opacity-70",
       )}
       data-iori-attention-terminal={terminal.id}
@@ -198,7 +222,14 @@ export function MobileAttentionRow({
           ) : (
             <CliStateDot status={terminal.cliStatus} t={t} />
           )}
-          <strong className="min-w-0 font-semibold text-status-waiting-text wrap-anywhere">
+          <strong
+            className={cn(
+              "min-w-0 font-semibold wrap-anywhere",
+              unseenFailure
+                ? "text-status-failed-text"
+                : "text-status-waiting-text",
+            )}
+          >
             {tool ? `${tool} · ${label}` : label}
           </strong>
           {!item.blockedChild && <CliElapsed status={terminal.cliStatus} />}
@@ -221,24 +252,43 @@ export function MobileAttentionRow({
             className="w-full font-medium leading-normal"
           />
         )}
-        <span className="flex w-full min-w-0 items-center gap-1 text-xs text-muted-foreground">
+        <span className="flex w-full min-w-0 items-center gap-1 text-xs text-muted-foreground [&_.cli-icon]:shrink-0">
           {!connected && (
             <span className="shrink-0">{t("Disconnected")} ·</span>
           )}
           {!item.blockedChild && terminal.cli && (
             <>
               <CliIcon hostKey={host.publicKey} cli={terminal.cli} size={13} />
-              <NameEllipsis text={terminal.cli.name} /> ·
+              <span
+                className="max-w-28 shrink-0 truncate"
+                title={terminal.cli.name}
+              >
+                {terminal.cli.name}
+              </span>
+              <span className="shrink-0" aria-hidden="true">
+                ·
+              </span>
             </>
           )}
-          <NameEllipsis text={host.hostName} /> ·{" "}
+          <NameEllipsis text={host.hostName} />
+          <span className="shrink-0" aria-hidden="true">
+            ·
+          </span>
           <NameEllipsis text={item.location} />
           {item.locationDetail && (
             <>
-              · <NameEllipsis text={item.locationDetail} />
+              <span className="shrink-0" aria-hidden="true">
+                ·
+              </span>
+              <NameEllipsis text={item.locationDetail} />
             </>
           )}
         </span>
+        {unseenFailure && terminal.cliStatus?.failure && (
+          <span className="max-w-full whitespace-pre-wrap wrap-anywhere text-xs text-foreground/85">
+            {terminal.cliStatus.failure}
+          </span>
+        )}
         {!inline && detail?.summary && (
           <span className="max-w-full whitespace-pre-wrap wrap-anywhere">
             {detail.summary}

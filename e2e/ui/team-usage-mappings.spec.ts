@@ -675,7 +675,7 @@ test(
 );
 
 test(
-  "待機中候補が別CLIの枠で待つときBoardに取得元が重複なく1行出て待機理由に枠名が出る。非表示でもTeam候補とBoardに出る",
+  "待機中候補が別CLIの枠で待つときBoardは利用枠を常時表示せず待機理由に枠名を出し、非表示でもTeam候補の利用枠を残す",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     await saveCliWithUsage(app, {
@@ -783,11 +783,8 @@ test(
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page.locator('[data-iori-action="workspace-open-board"]').click();
 
-    const boardUsage = page.locator('[data-iori-usage="source-go"]');
-    await expect(boardUsage).toHaveCount(1);
-    await expect(boardUsage).toContainText("Usage for OpenCode");
-    await expect(boardUsage).toContainText("OpenCode Go 5h 90% used");
-
+    const board = page.locator('[data-iori-view="board"]');
+    await expect(board.locator("[data-iori-usage]")).toHaveCount(0);
     const waitingRow = page
       .locator("[data-iori-board-agent]")
       .filter({ hasText: "Waiting on shared quota" });
@@ -797,8 +794,8 @@ test(
     await expect(
       statusBar.getByRole("button", { name: /OpenCode usage/ }),
     ).toHaveCount(0);
-    await expect(boardUsage).toHaveCount(1);
-    await expect(boardUsage).toContainText("OpenCode Go 5h 90% used");
+    await expect(board.locator("[data-iori-usage]")).toHaveCount(0);
+    await expect(waitingRow).toContainText("OpenCode Go 5h below 80% minimum");
 
     await expect(page.getByRole("region", { name: "Attention" })).toContainText(
       "No candidate",
@@ -806,6 +803,11 @@ test(
     const attention = page.locator('[data-iori-action="attention-open"]');
     await expect(attention).toContainText("1");
     await attention.click();
+    await page
+      .getByRole("dialog")
+      .getByRole("article")
+      .getByRole("button", { name: /Waiting on shared quota/ })
+      .click();
     await page.getByRole("button", { name: "Worker", exact: true }).click();
     const candidateUsage = page
       .getByRole("region", { name: "Candidates" })

@@ -268,3 +268,29 @@ test(
     }
   },
 );
+
+test(
+  "開始タブからの起動待ち中に別のタブへ切り替えたときは起動完了後も現在のタブを奪わない",
+  { tag: ["@desktop", "@web-only"] },
+  async ({ page, registeredApp: app }) => {
+    await app.open(page);
+    await openFolder(page, app, false);
+    const picker = await newTab(page, false);
+    await picker.getByRole("button", { name: "Bash", exact: true }).click();
+    const id = await terminalId(visibleTerminal(page));
+
+    await newTab(page, false);
+    await app.faults.hold("terminal.create");
+    await picker.getByRole("button", { name: "sh", exact: true }).click();
+    await reopen(page, id, false);
+    await app.faults.clear();
+
+    await expect(
+      page.getByRole("tab", { name: "sh", exact: true }),
+    ).toHaveAttribute("aria-selected", "false");
+    await expect(visibleTerminal(page)).toHaveAttribute(
+      "data-iori-terminal-id",
+      id,
+    );
+  },
+);

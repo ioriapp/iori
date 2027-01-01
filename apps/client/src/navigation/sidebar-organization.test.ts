@@ -228,6 +228,34 @@ test("active work includes setup, unfinished child work, and attention but not a
     "failed",
   ] as const)
     assert.equal(isWorktreeActive([], [child({ state })]), true);
+  assert.equal(
+    isWorktreeActive([], [child({ state: "waiting", waiting: "candidates" })]),
+    true,
+  );
+});
+
+test("a parent waiting for candidates counts as active and signals attention", () => {
+  const parent = terminal("parent", {
+    teamConversation: "parent-conversation",
+    cliStatus: { state: "idle", since: 1 },
+  });
+  const blocked = child({ state: "waiting", waiting: "candidates" });
+  assert.equal(isWorktreeActive([], [blocked]), true);
+  assert.deepEqual(buildWorktreeAttentionSignature([], [blocked]), {
+    child: "waiting:candidates",
+  });
+  const rows = mobileWorktreeRows(
+    [parent, terminal("idle", { cliStatus: { state: "idle", since: 1 } })],
+    [blocked],
+    true,
+    "",
+    true,
+  );
+  assert.deepEqual(
+    rows.sessions.map((session) => session.id),
+    ["parent"],
+  );
+  assert.equal(rows.activeCount, 1);
 });
 
 test("mobile active work keeps the relevant parent, children and commands alongside unread, stalled and failed sessions", () => {
@@ -274,6 +302,7 @@ test("mobile active work keeps the relevant parent, children and commands alongs
     sessions: active,
     children: [worker],
     active: true,
+    activeCount: 7,
   });
   assert.deepEqual(
     mobileWorktreeRows(sessions, children, true, "authentication", false)
@@ -284,7 +313,34 @@ test("mobile active work keeps the relevant parent, children and commands alongs
     mobileWorktreeRows(sessions, children, false, "", true).sessions,
     sessions,
   );
-  assert.equal(mobileWorktreeRows(idle, [], true, "", true).active, false);
+  const idleRows = mobileWorktreeRows(idle, [], true, "", true);
+  assert.equal(idleRows.active, false);
+  assert.equal(idleRows.activeCount, 0);
+  const selectedRows = mobileWorktreeRows(sessions, children, true, "", true, {
+    terminalId: "unused",
+  });
+  assert.deepEqual(
+    selectedRows.sessions.map((s) => s.id),
+    [...active.map((s) => s.id), "unused"],
+  );
+  assert.equal(selectedRows.activeCount, 7);
+  const idleBoardParent = terminal("board-parent", {
+    teamConversation: "idle-board",
+    cliStatus: { state: "idle", since: 1 },
+  });
+  const boardRows = mobileWorktreeRows(
+    [idleBoardParent, ...idle],
+    [],
+    true,
+    "",
+    true,
+    { boardConversation: "idle-board" },
+  );
+  assert.deepEqual(
+    boardRows.sessions.map((s) => s.id),
+    ["board-parent"],
+  );
+  assert.equal(boardRows.activeCount, 0);
 });
 
 test("Board counts running and failed children only and suppresses redundant parent completions", () => {
@@ -310,6 +366,7 @@ test("Board counts running and failed children only and suppresses redundant par
   ]);
   assert.equal(activity.running, 2);
   assert.equal(activity.failed, 1);
+  assert.equal(activity.waiting, 1);
   assert.equal(activity.displayParent.cliStatus?.state, "active");
   assert.equal(
     teamActivity(parent, [approval]).displayParent.cliStatus?.state,

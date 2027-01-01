@@ -405,6 +405,7 @@ test(
       /ACTOR_RESULT:running:.*\r?\n/,
     );
     expect(runningResult).toContain('"ok":true');
+    await page.locator('[data-iori-action="board-children-toggle"]').click();
     await expect(
       page.locator("[data-iori-child-id]").filter({ hasText: "Running child" }),
     ).toHaveAttribute("data-iori-child-state", "running");

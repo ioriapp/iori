@@ -95,7 +95,7 @@ function identifyWebHosts() {
           change({
             webHostKeys: {
               ...state.webHostKeys,
-              [id]: result.result.webPublicKey,
+              [key]: result.result.webPublicKey,
             },
           });
       })

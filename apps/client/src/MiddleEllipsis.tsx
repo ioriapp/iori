@@ -57,13 +57,20 @@ export function MiddleEllipsis({
     const write = (value: string) => {
       if (label.data !== value) label.data = value;
     };
+    let observedWidth: number | undefined;
     const update = () => {
       const style = getComputedStyle(node);
       const font = style.font;
       const lineHeight = twoLines ? style.lineHeight : undefined;
-      const width = twoLines
+      const rectWidth = twoLines
         ? node.clientWidth
         : node.getBoundingClientRect().width;
+      const width = twoLines
+        ? rectWidth
+        : (observedWidth ??
+          (node.offsetWidth > 0 && Math.abs(rectWidth - node.offsetWidth) > 1
+            ? node.offsetWidth
+            : rectWidth));
       // ResizeObserver also fires on mount and when only the height changes.
       const previous = measurement.current;
       if (
@@ -102,7 +109,14 @@ export function MiddleEllipsis({
       measurement.current = undefined;
       update();
     };
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver((entries) => {
+      const inlineSize =
+        entries?.[0]?.contentBoxSize?.[0]?.inlineSize ??
+        entries?.[0]?.contentRect?.width;
+      if (typeof inlineSize === "number" && inlineSize > 0)
+        observedWidth = inlineSize;
+      update();
+    });
     observer.observe(node);
     document.fonts.addEventListener("loadingdone", fontsLoaded);
     update();

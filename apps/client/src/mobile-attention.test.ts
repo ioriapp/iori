@@ -299,3 +299,73 @@ test("候補なしは子ごとにAttentionへ含め、親の承認や空き待�
     ["blocked", "second"],
   );
 });
+
+test("未確認の失敗は親と単独CLIだけを含め、子・確認済み・旧Host・応答なし・子の質問は含めない", () => {
+  const unseenFailure = {
+    state: "done",
+    since: 10,
+    outcome: "failure",
+    failure: "Rate limit",
+    seen: false,
+  } as const;
+  const seenFailure = { ...unseenFailure, seen: true };
+  const legacyFailure = {
+    state: "done",
+    since: 10,
+    outcome: "failure",
+    failure: "Old Host failure",
+  } as const;
+  const failedParent = {
+    ...parent,
+    cliStatus: unseenFailure,
+  };
+  const failedStandalone = session("standalone-failed", {
+    cliStatus: { ...unseenFailure, since: 8 },
+  });
+  const failedChildByFlag = session("child-flagged", {
+    teamChild: "c1",
+    cliStatus: unseenFailure,
+  });
+  const failedChildByList = session("child-listed", {
+    cliStatus: unseenFailure,
+  });
+  const stalledStandalone = session("stalled", {
+    cliStatus: { state: "active", since: 1, stalledSince: 2 },
+  });
+  const alreadySeen = session("seen", { cliStatus: seenFailure });
+  const legacy = session("legacy", { cliStatus: legacyFailure });
+
+  const items = mobileAttention({
+    ...input,
+    terminalLists: {
+      desktop: list(
+        failedParent,
+        failedStandalone,
+        failedChildByFlag,
+        failedChildByList,
+        stalledStandalone,
+        alreadySeen,
+        legacy,
+      ),
+    },
+    childrenByHost: {
+      desktop: [
+        child("c2", {
+          terminalId: "child-listed",
+          state: "failed",
+          cliStatus: unseenFailure,
+        }),
+        child("asked", {
+          terminalId: "child-asked",
+          state: "question",
+        }),
+      ],
+    },
+  });
+  assert.deepEqual(
+    items.map((item) => item.terminal.id),
+    ["standalone-failed", "parent"],
+  );
+  assert.equal(items[0].location, "app");
+  assert.equal(items[1].title, "Restore drafts");
+});

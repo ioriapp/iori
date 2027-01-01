@@ -77,11 +77,11 @@ export interface SessionSource {
   list: () => Promise<readonly RawCliExternalSession[] | undefined>;
 }
 
-export async function resolveExternalSession(
+export async function resolveExternalSessionMatch(
   rows: readonly RawCliExternalSession[] | undefined,
   sessionId: string,
   cwd: string | undefined,
-): Promise<CliSession | undefined> {
+): Promise<{ session: CliSession; title?: string } | undefined> {
   if (!rows || !isExternalSessionId(sessionId) || !cwd) return undefined;
   const resolve = directoryResolver();
   const target = await resolve(cwd);
@@ -96,10 +96,24 @@ export async function resolveExternalSession(
     if (!match || row.updatedAt > match.updatedAt) match = row;
   }
   if (!match) return undefined;
+  const title = match.title
+    ? notificationText(match.title).trim().slice(0, 200)
+    : undefined;
   return {
-    id: match.sessionId,
-    ...(match.sessionFile ? { file: match.sessionFile } : {}),
+    session: {
+      id: match.sessionId,
+      ...(match.sessionFile ? { file: match.sessionFile } : {}),
+    },
+    ...(title ? { title } : {}),
   };
+}
+
+export async function resolveExternalSession(
+  rows: readonly RawCliExternalSession[] | undefined,
+  sessionId: string,
+  cwd: string | undefined,
+): Promise<CliSession | undefined> {
+  return (await resolveExternalSessionMatch(rows, sessionId, cwd))?.session;
 }
 
 export async function collectExternalSessions(

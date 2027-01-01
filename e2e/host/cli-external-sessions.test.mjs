@@ -229,6 +229,10 @@ test("外部の会話を同じ Terminal で開き、Host 再起動後もタブ�
       stage("会話を指定して起動し、同じ会話を選び直す");
       const { terminal } = await client.request("cli.launch", params);
       await expectClaudeResume(client, terminal.id, 1);
+      assert.equal(
+        await terminalTitle(client, terminal.id),
+        "Review Bearer [redacted]",
+      );
       assert.equal((await session(client)).openTerminalId, terminal.id);
       const again = await client.request("cli.launch", params);
       assert.equal(again.terminal.id, terminal.id);
@@ -248,6 +252,10 @@ test("外部の会話を同じ Terminal で開き、Host 再起動後もタブ�
       const resumed = await restarted.request("cli.launch", params);
       assert.equal(resumed.terminal.id, terminal.id);
       await expectClaudeResume(restarted, terminal.id, 2);
+      assert.equal(
+        await terminalTitle(restarted, terminal.id),
+        "Review Bearer [redacted]",
+      );
     },
     { prepareEnvironment: prepareClaude },
   ));
@@ -283,6 +291,12 @@ async function expectResume(client, root, params, expected, count = 1) {
   const start = args.indexOf(expected[0]);
   assert.deepEqual(args.slice(start, start + expected.length), expected);
   return terminal.id;
+}
+
+async function terminalTitle(client, id) {
+  return (await client.request("terminal.list")).terminals.find(
+    (terminal) => terminal.id === id,
+  )?.title;
 }
 
 async function expectHistory(client, cwd, cliId, conversations) {
@@ -327,6 +341,7 @@ test("Pi の最近の会話を履歴ファイルで開き、Host 再起動後も
       await expectHistory(client, cwd, "pi", [[params.sessionId, title]]);
       const args = ["--session", file];
       const id = await expectResume(client, dataRoot, params, args);
+      assert.equal(await terminalTitle(client, id), title);
 
       stage("Terminal デーモンを停止し、Host の再起動後に再開待ちの会話を開く");
       const restarted = await restart({
@@ -344,6 +359,7 @@ test("Pi の最近の会話を履歴ファイルで開き、Host 再起動後も
         await expectResume(restarted, dataRoot, params, args, 2),
         id,
       );
+      assert.equal(await terminalTitle(restarted, id), title);
     },
     {
       async prepareEnvironment(root) {
@@ -382,12 +398,13 @@ test("OpenCode 2 のローカルの親会話だけを表示して再開し、一
         ["parent", "Search changes"],
         ["stale", "Old task"],
       ]);
-      await expectResume(
+      const openCodeId = await expectResume(
         client,
         dataRoot,
         { cliId: "opencode", cwd, sessionId: "parent" },
         ["--standalone", "--session", "parent"],
       );
+      assert.equal(await terminalTitle(client, openCodeId), "Search changes");
 
       stage("未起動の会話を削除してから一覧にあった ID を指定する");
       db.exec("DELETE FROM session_v2 WHERE id = 'stale'");
@@ -436,12 +453,13 @@ test("Grok Build の最近の会話を再開でき、非表示中はフォルダ
       stage("再表示した会話を Grok Build で再開する");
       await client.request("cli.hidden.set", { cliId, hidden: false });
       await expectHistory(client, cwd, cliId, conversations);
-      await expectResume(
+      const grokId = await expectResume(
         client,
         dataRoot,
         { cliId, cwd, sessionId: "grok-review" },
         ["--resume", "grok-review"],
       );
+      assert.equal(await terminalTitle(client, grokId), "Review changes");
     },
     {
       async prepareEnvironment(root) {

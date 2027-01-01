@@ -10,6 +10,7 @@ export type SessionStatus =
   | "question"
   | "failed"
   | "stalled"
+  | "unread"
   | "done"
   | "running"
   | "idle"
@@ -38,6 +39,11 @@ export const statusPresentation: Record<
     dot: "waiting",
     wordKey: "Not responding",
     toneClass: "text-status-waiting-text",
+  },
+  unread: {
+    dot: "unread",
+    wordKey: "Unread",
+    toneClass: "text-foreground",
   },
   done: { dot: "done", wordKey: "Done", toneClass: "text-muted-foreground" },
   running: {
@@ -69,11 +75,8 @@ export function cliSessionStatus(status: CliStatus): SessionStatus {
   if (isStalledCliStatus(status)) return "stalled";
   if (status.state === "waiting")
     return status.attention?.kind === "question" ? "question" : "approval";
-  if (
-    status.state === "done" &&
-    (status.outcome === "failure" || status.failure)
-  )
-    return "failed";
+  if (status.state === "done")
+    return status.outcome === "failure" || status.failure ? "failed" : "unread";
   return status.state === "active" ? "running" : status.state;
 }
 

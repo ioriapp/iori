@@ -259,7 +259,9 @@ test(
     await expect(title).toHaveText(/^公開前.*….*端末20$/);
     await board.tap();
     await expect(
-      page.locator('[data-iori-view="board"]').getByText(goal, { exact: true }),
+      page
+        .locator('[data-iori-view="board"] header')
+        .getByText(goal, { exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Back to list", exact: true }).tap();
     await expect(title).toBeInViewport();

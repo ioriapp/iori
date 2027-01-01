@@ -905,6 +905,9 @@ test(
       "--body",
       "Check navigation.",
     ]);
+    await page
+      .getByRole("button", { name: "Expand Board", exact: true })
+      .click();
     const row = page
       .locator("[data-iori-child-id]")
       .filter({ hasText: "Review navigation" });

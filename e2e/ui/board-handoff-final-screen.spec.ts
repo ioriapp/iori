@@ -9,7 +9,7 @@ import {
 } from "./fixtures/test.ts";
 
 test(
-  "引き継いだ後のBoardで引き継ぎ元の子の最後の画面を開く",
+  "子と親を引き継いだ後のBoardで集約した担当と停止後の最後の画面を開ける",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     await createTeam(app, {
@@ -46,6 +46,11 @@ test(
       "--body",
       "Do the work.",
     ]);
+    const expandBoard = page.getByRole("button", {
+      name: "Expand Board",
+      exact: true,
+    });
+    await expandBoard.click();
     const firstRow = page
       .locator("[data-iori-child-id]")
       .filter({ hasText: "Handoff work" });
@@ -54,9 +59,11 @@ test(
     await firstRow.getByRole("button").first().click();
     const firstTerminal = await terminalId(visibleTerminal(page));
     await app.terminalText(firstTerminal, "ACTOR_PROMPT:");
-    const originalOutput = 'ACTOR_INPUT:"Initial review complete."';
     await app.input(firstTerminal, "Initial review complete.\r");
-    await app.terminalText(firstTerminal, originalOutput);
+    await app.terminalText(
+      firstTerminal,
+      'ACTOR_INPUT:"Initial review complete."',
+    );
 
     // The role does not reuse a child, so a revision hands the task to a new child.
     await page.locator(`[data-iori-terminal-row="${parent}"]`).click();
@@ -77,16 +84,17 @@ test(
       page.getByRole("tab", { name: /Worker · Handoff work/ }),
     ).toHaveCount(2);
     await app.terminalText(nextTerminal, "ACTOR_PROMPT:");
+    await app.input(nextTerminal, "Second worker screen.\r");
+    await app.terminalText(nextTerminal, 'ACTOR_INPUT:"Second worker screen."');
 
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page.locator('[data-iori-action="workspace-open-board"]').click();
-    await page.locator('[data-iori-action="board-finished"]').click();
-    const stoppedRow = page
+    const handedOffRow = page
       .locator("[data-iori-board-agent]")
-      .filter({ hasText: "Stopped" });
-    const handedOff = stoppedRow.getByRole("button", {
-      name: /Handoff work.*Stopped/,
-    });
+      .filter({ hasText: "Handoff work" });
+    await expect(handedOffRow).toHaveCount(1);
+    await expect(handedOffRow).toContainText("Revisions 1");
+    const handedOff = handedOffRow.getByTitle("Task history");
     await handedOff.click();
     const history = taskHistory(page);
     const openParent = history.getByRole("button", {
@@ -112,26 +120,38 @@ test(
     await handedOff.click();
     await history
       .getByRole("button", {
-        name: "Open Worker #1’s Terminal (read-only)",
+        name: "Open Worker #2’s Terminal",
         exact: true,
       })
       .click();
-    const expectOriginalScreen = async () => {
-      const terminal = visibleTerminal(page);
-      await expect(
-        terminal.getByText("Read-only", { exact: true }),
-      ).toBeVisible();
-      await app.terminalText(await terminalId(terminal), originalOutput);
-    };
-    await expectOriginalScreen();
+    const liveTerminal = visibleTerminal(page);
+    await expect(liveTerminal).toHaveAttribute(
+      "data-iori-terminal-id",
+      nextTerminal,
+    );
+    await expect(
+      liveTerminal.getByText("Read-only", { exact: true }),
+    ).toHaveCount(0);
+    await expect(history).toBeHidden();
     await page.getByRole("tab", { name: "Board", exact: true }).click();
-    await stoppedRow
+    await handedOffRow
+      .getByRole("button", { name: "Child actions Handoff work" })
+      .click();
+    await page.getByRole("menuitem", { name: "Stop child" }).click();
+    await expect(handedOffRow).toContainText("Stopped");
+    await handedOffRow
       .getByRole("button", {
         name: "Open Worker’s Terminal (read-only)",
         exact: true,
       })
       .click();
-    await expectOriginalScreen();
-    await expect(history).toBeHidden();
+    const terminal = visibleTerminal(page);
+    await expect(
+      terminal.getByText("Read-only", { exact: true }),
+    ).toBeVisible();
+    await app.terminalText(
+      await terminalId(terminal),
+      'ACTOR_INPUT:"Second worker screen."',
+    );
   },
 );

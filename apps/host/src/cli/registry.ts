@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   collectExternalSessions,
-  resolveExternalSession,
+  resolveExternalSessionMatch,
   storedCliSessions,
 } from "./external-sessions.ts";
 import { ModelCommandError } from "./models.ts";
@@ -410,6 +410,7 @@ export class CliRegistry extends CliDefinitionEditor {
           listSessionsNeedsVersion: _listSessionsNeedsVersion,
           resumeWithInputArguments: _resumeWithInputArguments,
           resumeWithTeamPrompt: _resumeWithTeamPrompt,
+          sessionTitle: _sessionTitle,
           resumeArguments: _resumeArguments,
           command: _command,
           interrupt: _interrupt,
@@ -641,6 +642,7 @@ export class CliRegistry extends CliDefinitionEditor {
         ? await this.#discovery.probeVersion(id, shell, resolved)
         : undefined;
     let session = options?.savedSession;
+    let sessionTitle: string | undefined;
     if (!session && options?.externalSessionId !== undefined) {
       if (!definition.listSessions) return undefined;
       try {
@@ -653,11 +655,13 @@ export class CliRegistry extends CliDefinitionEditor {
           limit: 100,
           signal: this.#controller.signal,
         });
-        session = await resolveExternalSession(
+        const match = await resolveExternalSessionMatch(
           rows,
           options.externalSessionId,
           options.cwd,
         );
+        session = match?.session;
+        sessionTitle = match?.title;
       } catch {
         return undefined;
       }
@@ -733,7 +737,35 @@ export class CliRegistry extends CliDefinitionEditor {
           };
       }
     }
-    return session ? { ...launch, session } : launch;
+    return session
+      ? { ...launch, session, ...(sessionTitle ? { sessionTitle } : {}) }
+      : launch;
+  }
+
+  async sessionTitle(
+    id: string,
+    shell: ShellDefinition,
+    session: CliSession,
+    cwd?: string,
+  ): Promise<string | undefined> {
+    const definition = cliDefinitions.find((cli) => cli.id === id);
+    if (!definition?.sessionTitle) return undefined;
+    const resolved = await this.#discovery.resolve(definition, shell, true);
+    if (!resolved) return undefined;
+    try {
+      let probe;
+      if (definition.listSessionsNeedsVersion) {
+        probe = await this.#discovery.probeVersion(id, shell, resolved);
+        await probe.pending;
+      }
+      return await definition.sessionTitle({
+        session,
+        cwd,
+        version: probe?.version,
+      });
+    } catch {
+      return undefined;
+    }
   }
 
   #prepareHooks(

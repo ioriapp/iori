@@ -27,6 +27,7 @@ export interface StoredCli {
     marker?: string;
     observedModel?: string;
     userInputSinceActivity?: boolean;
+    lastUserInputAt?: number;
     ready: boolean;
     shellReady?: boolean;
     status?: CliStatus;

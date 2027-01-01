@@ -88,3 +88,39 @@ test("Files・Git・PRで同じ英語のラベルを用途に応じて訳し分�
   assert.equal(ja("Copied"), "コピーしました");
   assert.equal(ja("Files"), "Files");
 });
+
+test("Boardの出来事ベース履歴の翻訳キーが日英で揃い、旧キーは削除されている", () => {
+  const ja = translator("ja");
+  const en = translator("en");
+  const entries = [
+    ["board.activity.started", "開始", "Started"],
+    ["board.activity.progressUpdated", "進捗を更新", "Progress updated"],
+    ["board.activity.updated", "更新", "Updated"],
+    ["board.activity.reset", "未着手に戻す", "Moved to waiting"],
+    ["board.activity.goalSet", "目標を設定", "Goal set"],
+    ["board.activity.goalUpdated", "目標を変更", "Goal updated"],
+  ];
+  for (const [key, expectedJa, expectedEn] of entries) {
+    assert.equal(ja(key), expectedJa, key);
+    assert.equal(en(key), expectedEn, key);
+  }
+  assert.equal(ja("Started when delegated"), "Started when delegated");
+});
+
+test("未読ピルのaria-labelは表示文字を先頭に含み、旧キーは削除されている", () => {
+  const ja = translator("ja");
+  const en = translator("en");
+  for (const [key, expectedJa, expectedEn] of [
+    ["{count} unread above", "未読 4（上へ移動）", "4 unread above"],
+    ["{count} unread below", "未読 4（下へ移動）", "4 unread below"],
+  ]) {
+    const labelJa = ja(key).replace("{count}", "4");
+    const labelEn = en(key).replace("{count}", "4");
+    assert.equal(labelJa, expectedJa, key);
+    assert.equal(labelEn, expectedEn, key);
+    assert.ok(labelJa.startsWith(ja("{count} unread").replace("{count}", "4")));
+    assert.ok(labelEn.startsWith(en("{count} unread").replace("{count}", "4")));
+  }
+  assert.equal(ja("Unread above"), "Unread above");
+  assert.equal(ja("Unread below"), "Unread below");
+});

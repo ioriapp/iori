@@ -147,6 +147,9 @@ test(
       "--body",
       "Verify the files.",
     ]);
+    await page
+      .getByRole("button", { name: "Expand Board", exact: true })
+      .click();
     const child = page
       .locator("[data-iori-child-id]")
       .filter({ hasText: "Check package" });
@@ -228,7 +231,9 @@ test(
     await expect(terminal).toHaveAttribute("data-iori-terminal-id", current);
     await page.getByRole("tab", { name: "Board", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: /Prepare release/ }),
+      page
+        .locator("[data-iori-plan-task]")
+        .filter({ hasText: "Prepare release" }),
     ).toBeVisible();
   },
 );

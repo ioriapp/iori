@@ -43,6 +43,7 @@ export interface CliLaunch {
   initialInput?: string;
   storedCommand?: string;
   session?: import("@iori/protocol").CliSession;
+  sessionTitle?: string;
   env?: Record<string, string>;
 }
 export async function buildCliLaunch(
@@ -90,6 +91,7 @@ export async function buildCliLaunch(
     listSessionsNeedsVersion: _listSessionsNeedsVersion,
     resumeArguments: _resumeArguments,
     resumeWithTeamPrompt: _resumeWithTeamPrompt,
+    sessionTitle: _sessionTitle,
     command: _command,
     hooks,
     worktreeContext,

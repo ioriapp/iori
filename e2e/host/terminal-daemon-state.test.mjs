@@ -238,10 +238,32 @@ for (const source of ["stream", "RPC"]) {
     }));
 }
 
-test("terminal.seenでCLIの失敗は消えない", (t) =>
-  runHostTest(t, async ({ client, dataRoot }) => {
-    const { completed } = await completeTurn(client, dataRoot, "failure");
+test("terminal.seenでCLIの失敗を確認済みにし、失敗の表示は残す", (t) =>
+  runHostTest(t, async ({ client, dataRoot, stage }) => {
+    const { completed, events } = await completeTurn(
+      client,
+      dataRoot,
+      "failure",
+    );
     assert.equal(completed.cliStatus.outcome, "failure");
+    assert.equal(completed.cliStatus.seen, false);
+    stage("terminal.seenで失敗を保ったまま確認済みにする");
+    const start = events.values.length;
+    assert.deepEqual(
+      await client.request("terminal.seen", { terminalId: completed.id }),
+      { seen: true },
+    );
+    const updated = await events.waitFor(
+      (event, index) =>
+        index >= start &&
+        event.type === "terminal.updated" &&
+        event.terminal.id === completed.id &&
+        event.terminal.cliStatus?.seen === true,
+    );
+    assert.deepEqual(updated.terminal.cliStatus, {
+      ...completed.cliStatus,
+      seen: true,
+    });
     assert.deepEqual(
       await client.request("terminal.seen", { terminalId: completed.id }),
       { seen: false },
@@ -249,7 +271,7 @@ test("terminal.seenでCLIの失敗は消えない", (t) =>
     const { terminals } = await client.request("terminal.list");
     assert.deepEqual(
       terminals.find((item) => item.id === completed.id)?.cliStatus,
-      completed.cliStatus,
+      { ...completed.cliStatus, seen: true },
     );
   }));
 

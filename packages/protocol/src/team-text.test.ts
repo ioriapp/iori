@@ -4,6 +4,7 @@ import {
   childHandoffText,
   fixedTeamText,
   parentHandoffText,
+  parentTeamText,
   teamCheckInNotice,
   teamOfficialNotice,
   teamStallNotice,
@@ -29,6 +30,20 @@ test("親の固定指示は依頼の本文と添付、最新の1通と履歴、�
     /--list.*--after ID.*--message ID.*--attachment ID.*--lines A-B.*--all/,
   );
   assert.match(parent, /iori send CHILD_ID --kind answer \[--reply-to ID\]/);
+});
+
+test("親チームの固定指示はGoalを1〜2文に保ち、詳細な作業項目をPlanのタスクへ書くよう伝える", () => {
+  const text = parentTeamText({
+    name: "Development",
+    description: "",
+    instruction: "",
+    parent: { id: "parent", cli: "codex", model: "", tools: [], minimum: "" },
+    roles: [],
+  });
+  assert.match(
+    text,
+    /write the goal and tasks with iori plan\. Keep the goal concise \(1-2 sentences summarizing the overall outcome\) and put detailed work items in plan tasks\./,
+  );
 });
 
 test("子の固定指示は報告に必要な根拠を求め、配送ファイルと同じタスクの履歴の読み方を分ける", () => {

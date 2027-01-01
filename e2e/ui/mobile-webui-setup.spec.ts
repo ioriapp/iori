@@ -1103,4 +1103,163 @@ test.describe("WebUI", () => {
       expect(requests).toBe(1);
     },
   );
+
+  test(
+    "同居Hostの一時切断中もThis WebUI行を増やさず固定順を保つ",
+    desktop,
+    async ({ page, app }) => {
+      const origin = new URL(app.url).origin;
+      const webUiVersion = "0.1.198";
+      const latestVersion = "0.1.209";
+      const webPublicKey = "ab".repeat(32);
+      const second = await app.addHost();
+      const connections = new Map<string, string>();
+      await page.routeWebSocket("**/ws", (socket) => {
+        const server = socket.connectToServer();
+        socket.onMessage((data) => {
+          const message = JSON.parse(String(data)) as {
+            id?: number;
+            command?: string;
+            args?: { connectionId?: string; json?: string };
+          };
+          if (message.command === "native_request" && message.args?.json) {
+            const request = JSON.parse(message.args.json) as {
+              method?: string;
+            };
+            if (
+              request.method === "webUi.status" &&
+              message.args.connectionId &&
+              connections.get(message.args.connectionId) === app.hostKey
+            ) {
+              socket.send(
+                JSON.stringify({
+                  id: message.id,
+                  result: JSON.stringify({
+                    ok: true,
+                    result: {
+                      installed: true,
+                      running: true,
+                      version: webUiVersion,
+                      publicUrl: origin,
+                      webPublicKey,
+                      hosts: [],
+                    },
+                  }),
+                }),
+              );
+              return;
+            }
+          }
+          server.send(data);
+        });
+        server.onMessage((data) => {
+          const message = JSON.parse(String(data)) as {
+            event?: string;
+            payload?: {
+              connectionId?: string;
+              subscriptionId?: string;
+              json?: string;
+            };
+          };
+          if (message.event === "native://stream" && message.payload?.json) {
+            const event = JSON.parse(message.payload.json) as {
+              type?: string;
+              host?: { publicKey?: string; coLocatedWebUi?: unknown };
+            };
+            if (
+              event.type === "snapshot" &&
+              event.host?.publicKey &&
+              message.payload.connectionId
+            ) {
+              connections.set(
+                message.payload.connectionId,
+                event.host.publicKey,
+              );
+              if (event.host.publicKey === app.hostKey) {
+                event.host.coLocatedWebUi = {
+                  installed: true,
+                  running: true,
+                  version: webUiVersion,
+                  publicUrl: origin,
+                };
+                message.payload.json = JSON.stringify(event);
+                socket.send(JSON.stringify(message));
+                return;
+              }
+            }
+          }
+          socket.send(data);
+        });
+      });
+      await page.route("**/api/updates/*", (route) =>
+        route.fulfill({
+          json: {
+            version: webUiVersion,
+            installMode: "service",
+            canSelfUpdate: true,
+            channel: "stable",
+            latest: latestVersion,
+            updateAvailable: true,
+            dockerVersion: null,
+            notesUrl: null,
+            phase: "idle",
+            error: null,
+            lastCheckedAt: null,
+            operationId: null,
+            channels: { stable: { version: latestVersion } },
+            webPublicKey,
+          },
+        }),
+      );
+      await registerWebHost(page, app);
+      await expect(
+        page.getByRole("button", { name: / Connected$/ }),
+      ).toBeVisible();
+      await button(page, "Settings").click();
+      await page.getByRole("tab", { name: "Host", exact: true }).click();
+      await button(page, "Add Host").click();
+      await page
+        .getByRole("textbox", { name: "Host invitation code", exact: true })
+        .fill(second.inviteText);
+      await button(page, "Continue").click();
+      await expect(page.locator('[data-iori-value="host-name"]')).toHaveText(
+        second.hostName,
+      );
+      await button(page, "Register").click();
+      await expect(
+        page.getByRole("dialog", { name: "Confirm registration" }),
+      ).toBeHidden();
+      await expect(
+        page.getByRole("button", { name: / Connected$/ }),
+      ).toHaveCount(2);
+      await button(page, "Settings").click();
+      await page.getByRole("tab", { name: /^Updates/ }).click();
+      const rows = page.locator("[data-iori-update-host]");
+      const expectRows = async () => {
+        await expect(rows).toHaveCount(2);
+        await expect(rows.nth(0)).toHaveAttribute(
+          "data-iori-update-host",
+          app.hostKey,
+        );
+        await expect(rows.nth(1)).toHaveAttribute(
+          "data-iori-update-host",
+          second.hostKey,
+        );
+        await expect(rows.nth(0)).toContainText("Host · WebUI");
+        await expect(page.getByText("This WebUI", { exact: true })).toHaveCount(
+          0,
+        );
+      };
+      await expectRows();
+      const colocatedRow = page.locator(
+        `[data-iori-update-host="${app.hostKey}"]`,
+      );
+      await app.host.stop();
+      await expect(colocatedRow).toContainText("Offline");
+      await expectRows();
+      await app.host.start();
+      await expect(colocatedRow).not.toContainText("Offline");
+      await expectRows();
+    },
+  );
 });

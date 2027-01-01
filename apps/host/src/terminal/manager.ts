@@ -697,12 +697,23 @@ export class TerminalManager {
             "data" in event &&
             typeof event.data === "string",
         );
+        const savedCli = this.#store.terminalCli(screen.id);
+        const cli = savedCli?.cli;
+        const shellLabel = this.#shells.find(
+          (shell) => shell.id === record.shell,
+        )?.label;
         applyTerminalMetadata(
           restored,
           osc,
-          this.#store.terminalCli(screen.id)?.cli.name ??
-            this.#shells.find((shell) => shell.id === record.shell)?.label ??
-            record.title,
+          cli?.name ?? shellLabel ?? record.title,
+          cli
+            ? {
+                cli,
+                shellLabel,
+                command: savedCli?.command,
+                windows: process.platform === "win32",
+              }
+            : undefined,
         );
       }
       this.#store.putTerminal(restored);

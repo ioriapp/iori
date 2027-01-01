@@ -1,7 +1,36 @@
-import type { ConversationPlan } from "@iori/protocol";
+import type { ConversationPlan, TeamPlanSummary } from "@iori/protocol";
 import type { TeamCommand } from "./commands.ts";
 
 type PlanCommand = Extract<TeamCommand, { kind: "plan" }>;
+
+export function teamPlanSummary(
+  plan: ConversationPlan | undefined,
+): TeamPlanSummary | undefined {
+  if (!plan) return undefined;
+  const activeTasks = plan.tasks.filter((task) => task.state !== "cancelled");
+  if (activeTasks.length === 0) return undefined;
+  const activeTask =
+    activeTasks.find((task) => task.state === "in_progress")?.title.trim() ||
+    undefined;
+  return {
+    completed: activeTasks.filter((task) => task.state === "done").length,
+    total: activeTasks.length,
+    ...(activeTask ? { activeTask } : {}),
+  };
+}
+
+export function planSummaryChanged(
+  previous: ConversationPlan | undefined,
+  next: ConversationPlan | undefined,
+): boolean {
+  const before = teamPlanSummary(previous);
+  const after = teamPlanSummary(next);
+  return (
+    before?.completed !== after?.completed ||
+    before?.total !== after?.total ||
+    (before?.activeTask ?? "") !== (after?.activeTask ?? "")
+  );
+}
 
 function insertionIndex(
   plan: ConversationPlan,

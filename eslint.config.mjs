@@ -53,6 +53,11 @@ export default [
     rules: { "iori/no-dynamic-dialog-frame": "error" },
   },
   {
+    files: ["apps/client/src/catalog/**/*.{jsx,tsx}"],
+    ignores: ["apps/client/src/catalog/catalog.tsx"],
+    rules: { "iori/no-standalone-catalog-screen": "error" },
+  },
+  {
     files: ["apps/client/src/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"],
     ignores: ["apps/client/src/components/ui/**"],
     plugins: { shadcn },

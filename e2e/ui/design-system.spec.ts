@@ -606,12 +606,14 @@ test.describe("モバイル幅の操作", { tag: ["@phone", "@web-only"] }, () =
       const initial = (await source.boundingBox())!;
       await source.tap();
       await expect(rendered).toBeEnabled();
+      await expect(rendered).toHaveCSS("translate", "none");
       expect(await rendered.boundingBox()).toEqual(initial);
       await page.touchscreen.tap(
         initial.x + initial.width / 2,
         initial.y + initial.height / 2,
       );
       await expect(source).toBeEnabled();
+      await expect(source).toHaveCSS("translate", "none");
     }
     await source.tap();
     await page.getByRole("button", { name: "Edit", exact: true }).tap();

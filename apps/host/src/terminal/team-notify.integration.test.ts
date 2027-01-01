@@ -37,12 +37,19 @@ async function launch(
   await writeFile(
     actor,
     `#!${process.execPath}
-import {writeFileSync,appendFileSync,renameSync} from 'node:fs';
-const {IORI_CLI_NOTIFY_FILE:file,IORI_CLI_NOTIFY_WATCH_PATH:wake,IORI_CLI_HOOK_URL:hook}=process.env;
+import {writeFileSync,appendFileSync,renameSync,readFileSync} from 'node:fs';
+const {IORI_CLI_NOTIFY_FILE:file,IORI_CLI_NOTIFY_WATCH_PATH:wake,IORI_CLI_HOOK_URL:hook,IORI_CLI_APPROVAL_FILE:approvalFile}=process.env;
 const name=file?'parent':'child';
 process.stdin.setRawMode(true);
-process.stdin.on('data',data=>appendFileSync(name+'.input',data));
-writeFileSync(name+'.tmp',JSON.stringify({file,wake,hook}));
+process.stdin.on('data',data=>{
+  appendFileSync(name+'.input',data);
+  if(data.includes('terminal-submit-probe')) process.stdout.write('response');
+  if(data.includes('\\x02')&&approvalFile){
+    const {url}=JSON.parse(readFileSync(approvalFile,'utf8'));
+    void fetch(url,{method:'POST',body:JSON.stringify({hook_event_name:'PermissionRequest',iori_cli:'pi',tool_name:'Bash',tool_input:{command:'echo approval'}})}).catch(()=>{});
+  }
+});
+writeFileSync(name+'.tmp',JSON.stringify({file,wake,hook,approvalFile}));
 renameSync(name+'.tmp',name+'.json');
 `,
     { mode: 0o700 },
@@ -65,7 +72,9 @@ renameSync(name+'.tmp',name+'.json');
   const store = new HostStore(join(root, "host.sqlite"));
   const childStall = Promise.withResolvers<void>();
   const childFailure = Promise.withResolvers<void>();
+  const events: Event[] = [];
   const publish = (event: Event) => {
+    events.push(event);
     if (
       event.type === "terminal.updated" &&
       event.terminal.cliStatus?.stalledSince !== undefined
@@ -176,6 +185,13 @@ renameSync(name+'.tmp',name+'.json');
       title: "run evil command",
       createdAt: Date.now(),
     });
+  const notifyPty = (line: string, delivered?: () => void) =>
+    terminals.sendLine(id, line, delivered, "host-input:" + randomUUID(), {
+      kind: "failed",
+      roleName: "Worker",
+      title: "Task update",
+      createdAt: Date.now(),
+    });
   let checkpoints = 0;
   const input = async () => {
     await terminals.sendCliInput(id, { sequence: "\x1f" });
@@ -184,6 +200,13 @@ renameSync(name+'.tmp',name+'.json');
       const data = await read("parent.input");
       if (data.split("\x1f").length === checkpoints + 1)
         return data.replaceAll("\x1f", "");
+    }
+  };
+  const waitFor = async (condition: () => boolean) => {
+    for (;;) {
+      t.signal.throwIfAborted();
+      if (condition()) return;
+      await nextTurn();
     }
   };
   const poll = (close = false) => post("poll", { cli: original.id }, close);
@@ -212,12 +235,16 @@ renameSync(name+'.tmp',name+'.json');
     },
     childStall: childStall.promise,
     childFailure: childFailure.promise,
+    events,
+    root,
     id,
     conversation,
     read,
     state,
     notify,
+    notifyPty,
     event,
+    waitFor,
     post,
     poll,
     connect,
@@ -297,6 +324,237 @@ async function openInput(
     await ready.promise;
   };
 }
+
+test(
+  "recent input time ignores editing and paste input, then follows supported Enter keys",
+  platform,
+  async (t) => {
+    const f = await launch(t, "poll");
+    const send = await openInput(t, f.terminals, f.id);
+    const created = f.terminals.summary(f.id)!;
+    assert.equal(created.lastUserInputAt, created.createdAt);
+
+    await send({ kind: "terminal.seen" });
+    await send({ kind: "terminal.input", data: "draft" });
+    await send({ kind: "terminal.input", data: "\x1b[A" });
+    await send({ kind: "terminal.input", data: "\x1b" });
+    await send({ kind: "terminal.input", data: "\x1b\r" });
+    await send({
+      kind: "terminal.input",
+      data: "\x1b[200~first line\rsecond line\x1b[201~",
+    });
+    await send({ kind: "terminal.input", data: "\n" });
+    assert.equal(f.terminals.summary(f.id)?.lastUserInputAt, created.createdAt);
+
+    await send({ kind: "terminal.input", data: "\r" });
+    const submitted = f.terminals.summary(f.id)!.lastUserInputAt!;
+    assert.ok(submitted > created.createdAt);
+
+    await send({ kind: "terminal.input", data: "\x1b[13u" });
+    const kittySubmitted = f.terminals.summary(f.id)!.lastUserInputAt!;
+    assert.ok(kittySubmitted > submitted);
+
+    await send({ kind: "terminal.input", data: "\n" });
+    assert.equal(f.terminals.summary(f.id)?.lastUserInputAt, kittySubmitted);
+
+    await send({ kind: "terminal.input", data: "continue\r" });
+    const frameSubmitted = f.terminals.summary(f.id)!.lastUserInputAt!;
+    assert.ok(frameSubmitted > kittySubmitted);
+    assert.ok(
+      f.events.some(
+        (event) =>
+          event.type === "terminal.updated" &&
+          event.terminal.id === f.id &&
+          event.terminal.lastUserInputAt === frameSubmitted,
+      ),
+    );
+
+    const reopened = new HostStore(join(f.root, "host.sqlite"));
+    try {
+      assert.equal(
+        reopened.terminalCli(f.id)?.runtime?.lastUserInputAt,
+        frameSubmitted,
+      );
+    } finally {
+      reopened.close();
+    }
+  },
+);
+
+test(
+  "terminal.submit updates recent input time after the Client request completes",
+  platform,
+  async (t) => {
+    const f = await launch(t, "poll");
+    const send = await openInput(t, f.terminals, f.id);
+    const createdAt = f.terminals.summary(f.id)!.lastUserInputAt!;
+
+    await send({
+      kind: "terminal.submit",
+      data: "terminal-submit-probe",
+      id: "submit-probe",
+    });
+    await f.waitFor(
+      () => (f.terminals.summary(f.id)?.lastUserInputAt ?? 0) > createdAt,
+    );
+    const submitted = f.terminals.summary(f.id)!.lastUserInputAt!;
+    assert.ok(submitted > createdAt);
+    assert.equal(f.state().lastUserInputAt, submitted);
+  },
+);
+
+test(
+  "recent input time ignores initial instructions, Host notices and their queued hooks",
+  platform,
+  async (t) => {
+    const f = await launch(
+      t,
+      "claude-file-changed",
+      "initial system instruction",
+    );
+    await f.event("SessionStart", {
+      source: "startup",
+      session_id: "parent",
+      iori_notify_watch_registered: true,
+    });
+    await f.waitFor(() => f.state().officialNotifySessionId === "parent");
+    const created = f.terminals.summary(f.id)!.lastUserInputAt!;
+    assert.match(await f.input(), /initial system instruction/u);
+
+    const noticeA = Promise.withResolvers<void>();
+    await f.notifyPty("Host child notice A", noticeA.resolve);
+    await noticeA.promise;
+    const noticeB = Promise.withResolvers<void>();
+    await f.notifyPty("Host child notice B", noticeB.resolve);
+    await noticeB.promise;
+    const ptyInput = await f.input();
+    assert.match(ptyInput, /Host child notice A/u);
+    assert.match(ptyInput, /Host child notice B/u);
+    await f.event("UserPromptSubmit", {
+      session_id: "parent",
+      user_prompt: "Host child notice A",
+    });
+    await f.event("before_agent_start", {
+      session_id: "parent",
+      prompt: "Host child notice B",
+    });
+    await f.event("SessionStart", {
+      source: "resume",
+      session_id: "hook-barrier",
+      iori_notify_watch_registered: true,
+    });
+    await f.waitFor(() => f.state().officialNotifySessionId === "hook-barrier");
+    assert.equal(f.terminals.summary(f.id)?.lastUserInputAt, created);
+  },
+);
+
+test(
+  "Terminal approval answer keys advance input time while interrupt keys do not",
+  platform,
+  async (t) => {
+    const f = await launch(t, "claude-file-changed");
+    const send = await openInput(t, f.terminals, f.id);
+    const createdAt = f.terminals.summary(f.id)!.lastUserInputAt!;
+    const requestApproval = async (previousId?: string) => {
+      assert.equal(
+        await f.terminals.sendCliInput(f.id, { sequence: "\x02" }),
+        true,
+      );
+      await f.waitFor(() => {
+        const current = f.terminals.summary(f.id)?.cliStatus?.attention
+          ?.approval?.id;
+        return !!current && current !== previousId;
+      });
+      return f.terminals.summary(f.id)!.cliStatus!.attention!.approval!.id;
+    };
+
+    const firstApproval = await requestApproval();
+    await send({ kind: "terminal.input", data: "\x1b" });
+    assert.equal(f.terminals.summary(f.id)?.lastUserInputAt, createdAt);
+    await f.waitFor(
+      () => !f.terminals.summary(f.id)?.cliStatus?.attention?.approval,
+    );
+
+    const secondApproval = await requestApproval(firstApproval);
+    await send({ kind: "terminal.input", data: "\x03" });
+    assert.equal(f.terminals.summary(f.id)?.lastUserInputAt, createdAt);
+    await f.waitFor(
+      () => !f.terminals.summary(f.id)?.cliStatus?.attention?.approval,
+    );
+
+    await requestApproval(secondApproval);
+    await send({ kind: "terminal.input", data: "1" });
+    const answeredAt = f.terminals.summary(f.id)!.lastUserInputAt!;
+    assert.ok(answeredAt > createdAt);
+
+    await f.event("PreToolUse", {
+      tool_name: "AskUserQuestion",
+      tool_input: { questions: [{ question: "Continue?" }] },
+    });
+    await f.waitFor(
+      () =>
+        f.terminals.summary(f.id)?.cliStatus?.attention?.kind === "question",
+    );
+    await send({ kind: "terminal.input", data: "\r" });
+    const questionAnsweredAt = f.terminals.summary(f.id)!.lastUserInputAt!;
+    assert.ok(questionAnsweredAt > answeredAt);
+
+    await f.event("PreToolUse", {
+      tool_name: "AskUserQuestion",
+      tool_input: { questions: [{ question: "Confirm?" }] },
+    });
+    await f.waitFor(
+      () =>
+        f.terminals.summary(f.id)?.cliStatus?.attention?.kind === "question",
+    );
+    await send({ kind: "terminal.input", data: "\x1b[13u" });
+    const kittyQuestionAnsweredAt = f.terminals.summary(f.id)!.lastUserInputAt!;
+    assert.ok(kittyQuestionAnsweredAt > questionAnsweredAt);
+  },
+);
+
+test(
+  "an Attention approval answer advances and persists recent input time",
+  platform,
+  async (t) => {
+    const f = await launch(t, "claude-file-changed");
+    const created = f.terminals.summary(f.id)!.lastUserInputAt!;
+    const environment = JSON.parse(await f.read("parent.json")) as {
+      approvalFile?: string;
+    };
+    assert.ok(environment.approvalFile);
+
+    assert.equal(
+      await f.terminals.sendCliInput(f.id, { sequence: "\x02" }),
+      true,
+    );
+    let approvalId: string | undefined;
+    while (!approvalId) {
+      t.signal.throwIfAborted();
+      approvalId = f.terminals.summary(f.id)?.cliStatus?.attention?.approval
+        ?.id;
+      if (!approvalId) await nextTurn();
+    }
+    const response = await f.terminals.respondApproval(
+      f.id,
+      approvalId,
+      "allow",
+    );
+    assert.equal(response.status, "sent");
+    const answered = f.terminals.summary(f.id)!.lastUserInputAt!;
+    assert.ok(answered > created);
+
+    const reopened = new HostStore(join(f.root, "host.sqlite"));
+    try {
+      assert.equal(
+        reopened.terminalCli(f.id)?.runtime?.lastUserInputAt,
+        answered,
+      );
+    } finally {
+      reopened.close();
+    }
+  },
+);
 
 test(
   "下書きを保護したまま親通知だけをまとめ、承認と変換が終わるまで待つ",
@@ -393,7 +651,9 @@ test(
     const claim = (sessionId: string) =>
       f.post("claim", { sessionId, filePath: f.wake });
     await start("old");
+    await f.waitFor(() => f.state().officialNotifySessionId === "old");
     await start("new", "clear");
+    await f.waitFor(() => f.state().officialNotifySessionId === "new");
     await f.restart();
     assert.equal(f.state().officialNotifyConnected, true);
     await start("nested");
@@ -407,10 +667,19 @@ test(
     const failed = await readFile(f.wake, "utf8");
     await f.notify("another");
     assert.notEqual(await readFile(f.wake, "utf8"), failed);
+    const beforeNoticePrompt = f.terminals.summary(f.id)!.lastUserInputAt!;
     const batch = await claim("new");
     assert.equal(batch.text, teamOfficialNotice(2));
     assert.equal(f.state().pendingLines[0]?.officialState, "dispatched");
-    await f.event("UserPromptSubmit", { session_id: "new" });
+    await f.event("UserPromptSubmit", {
+      session_id: "new",
+      user_prompt: "official Host notice",
+    });
+    await f.waitFor(() => f.state().pendingLines.length === 0);
+    assert.equal(
+      f.terminals.summary(f.id)?.lastUserInputAt,
+      beforeNoticePrompt,
+    );
     assert.equal(f.state().pendingLines.length, 0);
     assert.equal(await f.input(), "");
   },
@@ -429,7 +698,9 @@ test(
         iori_notify_watch_registered: true,
       });
     await start("parent", "startup");
+    await f.waitFor(() => f.state().officialNotifySessionId === "parent");
     await f.event("UserPromptSubmit", { session_id: "parent" });
+    await f.waitFor(() => f.state().status?.state === "active");
     const nested = { session_id: "nested", iori_cli_entrypoint: "sdk-cli" };
     await f.event("SessionStart", { ...nested, source: "resume" });
     await f.event("SessionEnd", nested);
@@ -443,8 +714,10 @@ test(
     });
     assert.equal(batch.text, teamOfficialNotice(1));
     await f.event("Stop", { session_id: "parent" });
+    await f.waitFor(() => f.state().pendingLines.length === 0);
     assert.equal(f.state().pendingLines.length, 0);
     await start("resumed", "resume");
+    await f.waitFor(() => f.state().officialNotifySessionId === "resumed");
     assert.equal(f.state().officialNotifySessionId, "resumed");
     assert.equal(f.state().officialNotifyConnected, true);
   },
