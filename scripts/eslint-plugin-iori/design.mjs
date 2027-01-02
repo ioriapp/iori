@@ -150,9 +150,10 @@ const button = [
   "font-sans",
   "text-[length:inherit]",
   // Sidebar and window controls have distinct foregrounds and existing CSS hooks.
-  "bg-sidebar-primary",
-  "hover:bg-sidebar-primary/90",
-  "text-sidebar-primary-foreground",
+  "bg-sidebar-accent",
+  "font-semibold",
+  "text-sidebar-foreground",
+  "hover:text-sidebar-foreground",
   "hover:text-sidebar-accent-foreground",
   "nav-*",
   "team-*-button",

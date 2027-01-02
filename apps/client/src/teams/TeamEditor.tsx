@@ -89,6 +89,12 @@ import {
 export type TeamsPage = Exclude<Selection["page"], "team">;
 export { modelError, type LeaveGuard } from "./editor/types.ts";
 
+function draftsFromTeams(teams: EditableTeamRecord[]): Record<string, Team> {
+  return Object.fromEntries(
+    teams.filter(isTeamDirty).map((record) => [record.saved.id, record.draft]),
+  );
+}
+
 function teamsWithDrafts(
   records: TeamList["teams"],
   pending: EditableTeamRecord[],
@@ -177,35 +183,36 @@ export function TeamEditor({
   const [draftError, setDraftError] = useState(false);
   const draftQueue = useRef(Promise.resolve());
   const savedDrafts = useRef(initialDrafts);
-  const drafts = Object.fromEntries(
-    hosts[host].teams
-      .filter(isTeamDirty)
-      .map((record) => [record.saved.id, record.draft]),
-  );
+  const hostsRef = useRef(hosts);
+  hostsRef.current = hosts;
+  const drafts = draftsFromTeams(hosts[host].teams);
   const draftKey = JSON.stringify(drafts);
-  const persistDrafts = () => {
+  const flushDrafts = (nextDrafts: Record<string, Team> = drafts) => {
     draftQueue.current = draftQueue.current.then(async () => {
       try {
         const previous = savedDrafts.current;
-        const changes = Object.keys({ ...previous, ...drafts })
+        const changes = Object.keys({ ...previous, ...nextDrafts })
           .filter(
             (key) =>
-              JSON.stringify(previous[key]) !== JSON.stringify(drafts[key]),
+              JSON.stringify(previous[key]) !== JSON.stringify(nextDrafts[key]),
           )
-          .map((key) => ({ path: [key], value: drafts[key] }));
+          .map((key) => ({ path: [key], value: nextDrafts[key] }));
         if (changes.length)
           await native.saveView(
             `teams:${host}:drafts`,
-            native.isWebRuntime ? { changes } : drafts,
+            native.isWebRuntime ? { changes } : nextDrafts,
           );
-        savedDrafts.current = drafts;
+        savedDrafts.current = nextDrafts;
         setDraftError(false);
       } catch {
         setDraftError(true);
       }
     });
+    return draftQueue.current;
   };
-  useEffect(persistDrafts, [draftKey, host]);
+  useEffect(() => {
+    void flushDrafts();
+  }, [draftKey, host]);
 
   const [workingOn, setWorkingOn] = useState<WorkingAction>();
   const working = workingOn !== undefined;
@@ -694,30 +701,32 @@ export function TeamEditor({
         return "conflict";
       }
       if (saved) {
+        const updateEntry = (entry: EditableTeamRecord) =>
+          entry.saved.id === submitted.id
+            ? {
+                ...entry,
+                ...saved,
+                draft:
+                  JSON.stringify(entry.draft) === JSON.stringify(submitted)
+                    ? clone(saved.saved)
+                    : {
+                        ...entry.draft,
+                        version: saved.saved.version,
+                        updated: saved.saved.updated,
+                      },
+              }
+            : entry;
+        const nextTeams = hostsRef.current[host].teams.map(updateEntry);
         setHosts((current) => ({
           ...current,
           [host]: {
             ...current[host],
-            teams: current[host].teams.map((entry) =>
-              entry.saved.id === submitted.id
-                ? {
-                    ...entry,
-                    ...saved,
-                    draft:
-                      JSON.stringify(entry.draft) === JSON.stringify(submitted)
-                        ? clone(saved.saved)
-                        : {
-                            ...entry.draft,
-                            version: saved.saved.version,
-                            updated: saved.saved.updated,
-                          },
-                  }
-                : entry,
-            ),
+            teams: current[host].teams.map(updateEntry),
           },
         }));
         setSaveMessage("Team saved");
         setMessage("");
+        await flushDrafts(draftsFromTeams(nextTeams));
         return true;
       } else if (editedFrom !== undefined) setConflictError(true);
       else
@@ -1360,7 +1369,7 @@ export function TeamEditor({
                   "Could not keep the team draft on this device. Retry saving the draft.",
                 )}
                 actionLabel={t("Retry saving")}
-                onAction={persistDrafts}
+                onAction={() => void flushDrafts()}
               />
             )}
             {loadError && (

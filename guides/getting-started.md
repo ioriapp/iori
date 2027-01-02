@@ -82,7 +82,7 @@ In a Git repository, you can also do the following.
 
 When you work with a Team, there are two ways to open **Task history**.
 
-- **Board.** Open Board below the Orchestrator’s conversation. Select any task or assignee row to open the task history, whether the Agent is running, finished, stopped, or waiting. If a **Terminal** button appears at the right end of the row, select it to open that Agent’s Terminal. It opens in read-only mode after the Agent exits or stops.
+- **Board.** Open Board below the Orchestrator’s conversation. Select an active assignee row in Agents, or a task row or CLI icon in Plan, to open the task history in any state. Finished assignees are grouped in a collapsed section at the bottom of Agents. If a task has more than one assignment, use the menu at the top of the task history to switch between them. If a **Terminal** button appears at the right end of the row, select it to open that Agent’s Terminal. It opens in read-only mode after the Agent exits or stops.
 - **Records.** Open Records on the Host, select a candidate for a role, then select a task row. You can still get here after closing the conversation.
 
 On a wide screen, the list on the left starts with the oldest message. The first delegation opens on the right. On a narrow screen or phone, select a message from the list. Use **Previous** and **Next** to move between messages. If a document has headings, use **Headings** to jump to a section. Select an attachment to open it. You can zoom in and out on attached images. Choose **Back to message** to return to your place.

@@ -5,21 +5,30 @@ import { TaskHistoryDialog } from "./history/TaskHistoryDialog.tsx";
 import {
   shouldRefreshTaskHistory,
   type HistoryRequest,
-  type Target,
 } from "./history/history-state.ts";
+import {
+  useDelegation,
+  type DelegationTarget,
+} from "./history/history-window.ts";
 
 export type OpenTeamTerminal = (
   id: string,
   childScreen?: { archived?: boolean; child?: ChildSummary },
 ) => void;
-export type HistoryProps = Target & {
+export type HistoryProps = DelegationTarget & {
+  onDelegationChange?: (taskId: string) => void;
   trigger?: HTMLElement;
   onRestoreFocus?: () => boolean;
   onClose: () => void;
   onOpenTerminal: OpenTeamTerminal;
 };
 export function TaskHistory(props: HistoryProps) {
-  const { host, taskId } = props;
+  const { host } = props;
+  const { target, selectDelegation } = useDelegation(
+    props,
+    props.onDelegationChange,
+  );
+  const { taskId } = target;
   const request = useMemo<HistoryRequest>(
     () => (method, params, signal) =>
       connection.requestHost(host, method, params, undefined, signal),
@@ -40,8 +49,10 @@ export function TaskHistory(props: HistoryProps) {
   }, [host, taskId]);
   return (
     <TaskHistoryDialog
-      key={JSON.stringify([host, taskId, props.childId])}
+      key={host}
       {...props}
+      {...target}
+      onSelectDelegation={selectDelegation}
       request={request}
       connected={connected}
       revision={revision}

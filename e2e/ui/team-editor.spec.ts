@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { type Candidate, limitKey } from "../../packages/protocol/src/index.ts";
 import { createTeam } from "./fixtures/journeys.ts";
 import {
@@ -13,6 +13,12 @@ import {
   visibleTerminal,
   terminalId,
 } from "./fixtures/test.ts";
+
+// Wait until the pending save has finished and the saved team is no longer dirty.
+async function expectSaveCompleted(save: Locator) {
+  await expect(save).not.toHaveAttribute("aria-busy", "true");
+  await expect(save).toBeDisabled();
+}
 
 test(
   "スマホで役割の候補を展開してモデルを変更し、増加ボタンで同時実行の上限を1増やせる",
@@ -148,7 +154,7 @@ test(
     );
     await name.fill("Review documentation");
     await save.click();
-    await expect(save).toBeDisabled();
+    await expectSaveCompleted(save);
   },
 );
 
@@ -170,9 +176,9 @@ test(
     const name = page.getByRole("textbox", { name: "Name", exact: true });
     await name.fill("Edited team");
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(
+    await expectSaveCompleted(
       page.getByRole("button", { name: "Save", exact: true }),
-    ).toBeDisabled();
+    );
     await name.fill("My changes");
     const current = await app.request("teams.read", { teamId: saved.id });
     await app.request("teams.save", {
@@ -437,9 +443,9 @@ test(
       }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(
+    await expectSaveCompleted(
       page.getByRole("button", { name: "Save", exact: true }),
-    ).toBeDisabled();
+    );
     const current = await app.request("teams.read", { teamId: saved.id });
     expect(
       current.saved.roles[0].candidates.medium.some(
@@ -474,7 +480,7 @@ async function openWorkerCandidate(
   const saveAndReload = async () => {
     const save = page.getByRole("button", { name: "Save", exact: true });
     await save.click();
-    await expect(save).toBeDisabled();
+    await expectSaveCompleted(save);
     await page.reload();
     await openWorker();
   };
@@ -839,7 +845,7 @@ test(
     await checkInterval.click();
     await expect(checkMinutes).toHaveValue("15");
     await save.click();
-    await expect(save).toBeDisabled();
+    await expectSaveCompleted(save);
 
     const afterEnable = await app.request("teams.read", { teamId: saved.id });
     expect(afterEnable.saved.parentInput).toBe(true);
@@ -855,7 +861,7 @@ test(
     await checkInterval.click();
     await backgroundReminder.click();
     await save.click();
-    await expect(save).toBeDisabled();
+    await expectSaveCompleted(save);
 
     const afterDisable = await app.request("teams.read", { teamId: saved.id });
     expect("parentInput" in afterDisable.saved).toBe(false);
@@ -1032,7 +1038,7 @@ test(
 
     const save = page.getByRole("button", { name: "Save", exact: true });
     await save.click();
-    await expect(save).toBeDisabled();
+    await expectSaveCompleted(save);
 
     await page.reload();
     await openWorker();

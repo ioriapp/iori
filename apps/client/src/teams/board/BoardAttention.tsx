@@ -345,6 +345,7 @@ export function BoardAttention({
   visible,
   requests,
   teamId,
+  hasPlan,
   now,
   t,
   onOpenTerminal,
@@ -355,6 +356,7 @@ export function BoardAttention({
   visible: boolean;
   requests: BoardAttentionRequest[];
   teamId: string;
+  hasPlan?: boolean;
   now: number;
   t: (key: string) => string;
   onOpenTerminal: (terminalId: string) => void;
@@ -380,7 +382,7 @@ export function BoardAttention({
       aria-label="Attention"
       className="shrink-0 max-h-64 overflow-y-auto border-b border-border px-4 py-2 @3xl:px-6"
     >
-      <div className="mx-auto w-full max-w-240">
+      <div className={cn("w-full", !hasPlan && "mx-auto max-w-240")}>
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-1.5 font-heading text-sm font-semibold text-status-waiting-text">
             <StatusIndicator status="waiting" t={t} showTitle={false} />

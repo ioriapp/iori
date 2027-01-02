@@ -80,8 +80,9 @@ bridgeのWebSocketは画面serverと同じ127.0.0.1のportで受けるので、�
 
 UI変更の仕上げ、確認依頼前、公開前に、次のスクリプトで変更した画面を確認する。`scripts/preview/` はForgejoで管理し、GitHubでは公開しない。
 
-- `node scripts/preview/live.mjs` で複数のHostとワークスペースに確認用データを用意し、ライブプレビューを起動する。表示されたURLをブラウザで開く。Ctrl+Cで終了すると一時データを削除する。
+- `node scripts/preview/live.mjs` で複数のHostとワークスペースに確認用データを用意し、ライブプレビューを起動する。表示されたURLをブラウザで開く。Ctrl+Cで終了すると一時データを削除する。常設データ（`scripts/preview/agents.mjs`・`server.mjs`）が本物のHost RPCでPlan・担当・サイドバーの主要状態を網羅しているかは `scripts/preview/fixture.test.mjs`（`pnpm test` 対象）で自動検査する。
 - `node scripts/preview/capture-sheets.mjs --out <dir>` でプレビューを起動し、指定したフォルダーに各画面のスクリーンショットと一覧画像を保存する。`--screens start,split,git` のように変更した画面を指定できる。起動中のプレビューを使う場合は `--url <URL>` を追加する。一覧画像の生成にはPython 3、Pillow、DejaVu Sansが必要。
+- Antigravity CLI でのUI変更・設計提案・`UI Worker` 委譲には、既存製品の一次情報確認を機械検査する専用フック（`.agents/hooks.json`・`scripts/agent-hooks/agy-ui-guard.mjs`・単体試験 `scripts/agent-hooks/agy-ui-guard.test.mjs`）を配置している（`.claude/` には影響させない）。
 
 ### セルフホスト WebUI をビルドして検査する
 

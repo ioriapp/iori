@@ -15,9 +15,11 @@ export function endedSummary(
 ) {
   const finished = ended.filter((item) => item.state === "finished").length;
   const stopped = ended.filter((item) => item.state === "stopped").length;
+  const failed = ended.filter((item) => item.state === "failed").length;
   return [
     finished > 0 && t("{count} Finished").replace("{count}", String(finished)),
     stopped > 0 && t("{count} Stopped").replace("{count}", String(stopped)),
+    failed > 0 && t("{count} Failed").replace("{count}", String(failed)),
   ]
     .filter(Boolean)
     .join(t(" · "));
@@ -114,18 +116,7 @@ export function activityDateLabel(at: number, language: string) {
   }).format(at);
 }
 
-export type ActivityEventIconKind =
-  | "goal"
-  | "add"
-  | "cancel"
-  | "done"
-  | "progress"
-  | "started"
-  | "reset"
-  | "updated";
-
 export type DescribedPlanActivity = {
-  icon: ActivityEventIconKind;
   subject?: string;
   label: string;
   body?: string;
@@ -143,7 +134,6 @@ export function describePlanActivity(
 
   if (event.kind === "goal") {
     return {
-      icon: "goal",
       label: event.previousGoal
         ? t("board.activity.goalUpdated")
         : t("board.activity.goalSet"),
@@ -153,7 +143,6 @@ export function describePlanActivity(
   }
   if (event.kind === "add") {
     return {
-      icon: "add",
       subject,
       label: t("Added"),
       body: event.title,
@@ -162,7 +151,6 @@ export function describePlanActivity(
   }
   if (event.kind === "cancel") {
     return {
-      icon: "cancel",
       subject,
       label: t("Cancelled"),
       body: event.reason,
@@ -172,7 +160,6 @@ export function describePlanActivity(
   if (event.state === "done") {
     const body = [event.title, event.checkpoint].filter(Boolean).join(" · ");
     return {
-      icon: "done",
       subject,
       label: t("Done"),
       body: body || undefined,
@@ -181,7 +168,6 @@ export function describePlanActivity(
   }
   if (event.state === "cancelled") {
     return {
-      icon: "cancel",
       subject,
       label: t("Cancelled"),
       body: event.reason,
@@ -191,7 +177,6 @@ export function describePlanActivity(
   if (event.state === "pending") {
     const body = [event.title, event.checkpoint].filter(Boolean).join(" · ");
     return {
-      icon: "reset",
       subject,
       label: t("board.activity.reset"),
       body: body || undefined,
@@ -201,7 +186,6 @@ export function describePlanActivity(
   if (event.checkpoint) {
     const body = [event.title, event.checkpoint].filter(Boolean).join(" · ");
     return {
-      icon: "progress",
       subject,
       label: t("board.activity.progressUpdated"),
       body: body || undefined,
@@ -210,7 +194,6 @@ export function describePlanActivity(
   }
   if (event.state === "in_progress" || event.by === "host") {
     return {
-      icon: "started",
       subject,
       label: t("board.activity.started"),
       body: event.title,
@@ -218,7 +201,6 @@ export function describePlanActivity(
     };
   }
   return {
-    icon: "updated",
     subject,
     label: t("board.activity.updated"),
     body: event.title ?? event.text,

@@ -1,5 +1,10 @@
 import { Fragment, useRef, useState, type ReactNode } from "react";
-import type { BoardAgent, ChildSummary, TerminalSummary } from "@iori/protocol";
+import type {
+  BoardAgent,
+  ChildSummary,
+  PlanTask,
+  TerminalSummary,
+} from "@iori/protocol";
 import {
   GitBranch,
   History,
@@ -12,6 +17,7 @@ import { CliIcon } from "../../CliIcon.tsx";
 import { samePath } from "../../host-path.ts";
 import { RepeatedOutputLabel } from "../../RepeatedOutput.tsx";
 import { isStalledCliStatus } from "../../CliStatus.tsx";
+import { Badge } from "../../components/ui/badge.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { ItemButton } from "../../components/ui/item-button.tsx";
 import {
@@ -20,28 +26,24 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "../../components/ui/collapsible.tsx";
+import { ChangeAmount } from "../ChangeAmount.tsx";
+import { TaskStatus } from "../history/TaskHistoryStatus.tsx";
+import { isInteractiveChildTerminal } from "../history/history-state.ts";
+import type { OpenTeamTerminal } from "../TaskHistory.tsx";
+import { childFailure, elapsedTime } from "../board-i18n.ts";
+import { childStatus } from "../children.ts";
+import { formatCapacityReasons } from "../usage-limits.ts";
+import { useBoardActivity } from "../use-board-activity.ts";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
-import { ChangeAmount } from "../ChangeAmount.tsx";
-import { TaskStatus } from "../history/TaskHistoryStatus.tsx";
-import { isInteractiveChildTerminal } from "../history/history-state.ts";
-import type { OpenTeamTerminal } from "../TaskHistory.tsx";
-import {
-  childFailure,
-  compactNumber,
-  difficultyKey,
-  elapsedTime,
-} from "../board-i18n.ts";
-import { childStatus } from "../children.ts";
-import { formatCapacityReasons } from "../usage-limits.ts";
-import { useBoardActivity } from "../use-board-activity.ts";
 import {
   agentDuration,
   agentState,
+  groupStatus,
   isEndedAgent,
   waitingDescription,
   type GroupedBoardAgent,
@@ -170,12 +172,17 @@ export function BoardAgentRow({
   host,
   parentCwd,
   group,
-  nested,
+  planTask,
+  hasPlanTasks,
+  showTaskLink = false,
+  highlighted = false,
   terminals,
   now,
   language,
   t,
   cliNames,
+  onJumpPlanTask,
+  onHighlightPlanTask,
   onHistory,
   onOpenTerminal,
   onOpenGit,
@@ -184,12 +191,17 @@ export function BoardAgentRow({
   host: string;
   parentCwd: string;
   group: GroupedBoardAgent;
-  nested?: boolean;
+  planTask?: PlanTask;
+  hasPlanTasks?: boolean;
+  showTaskLink?: boolean;
+  highlighted?: boolean;
   terminals: TerminalSummary[];
   now: number;
   language: string;
   t: (key: string) => string;
   cliNames: Readonly<Record<string, string>>;
+  onJumpPlanTask?: (taskNumber: number) => void;
+  onHighlightPlanTask?: (taskNumber: number | undefined) => void;
   onHistory: (agent: BoardAgent, trigger: HTMLButtonElement) => void;
   onOpenTerminal: OpenTeamTerminal;
   onOpenGit: (cwd: string) => void;
@@ -198,17 +210,10 @@ export function BoardAgentRow({
   const [historyHover, setHistoryHover] = useState(false);
   const historyTriggerRef = useRef<HTMLButtonElement>(null);
   const agent = group.primary;
-  const state = agentState(agent);
   const ended = isEndedAgent(agent);
   const role = agent.role || t("Agent");
   const cliDisplayName =
     agent.cli?.name ?? (agent.cli?.id ? cliNames[agent.cli.id] : undefined);
-  const difficultyText = agent.difficulty
-    ? t("Difficulty {difficulty}").replace(
-        "{difficulty}",
-        t(difficultyKey(agent.difficulty)),
-      )
-    : undefined;
   const terminal = agent.terminalId
     ? terminals.find((item) => item.id === agent.terminalId)
     : undefined;
@@ -231,12 +236,6 @@ export function BoardAgentRow({
     group.revisions > 0
       ? t("Revisions {count}").replace("{count}", String(group.revisions))
       : undefined;
-  const tokensText = agent.tokens
-    ? t("{count} tokens").replace(
-        "{count}",
-        compactNumber(agent.tokens.input + agent.tokens.output),
-      )
-    : undefined;
   const hasChanges = Boolean(
     agent.changes &&
     (agent.changes.added !== undefined ||
@@ -249,131 +248,122 @@ export function BoardAgentRow({
   const canOpenDiff = Boolean(agent.cwd && !agent.worktreeRemoved);
   const branchLabel =
     agent.branch ?? agent.cwd?.split(/[\\/]/u).at(-1) ?? undefined;
-  const statusForIcon = group.rejected ? "Rejected" : state;
+  const statusForIcon = groupStatus(group);
+  const taskLabel = planTask
+    ? t("Task {number}").replace("{number}", String(planTask.number))
+    : undefined;
+  const showPlanTaskSubtitle = Boolean(
+    showTaskLink && planTask && agent.title.trim() !== planTask.title.trim(),
+  );
 
-  const metaParts: { key: string; node: ReactNode }[] = [];
-  if (agent.cli || cliDisplayName) {
-    metaParts.push({
-      key: "cli",
-      node: (
-        <span className="inline-flex min-w-0 items-center gap-1 text-2xs text-muted-foreground">
-          {agent.cli && <CliIcon hostKey={host} cli={agent.cli} size={12} />}
-          {cliDisplayName && <span className="truncate">{cliDisplayName}</span>}
+  const changeNode =
+    isSeparateWorktree && hasChanges ? (
+      canOpenDiff ? (
+        <ItemButton
+          kind="inline"
+          data-iori-action="board-agent-diff"
+          onClick={() => onOpenGit(agent.cwd!)}
+          className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-xs px-1 -mx-1 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground [@media(pointer:coarse)]:min-h-10"
+        >
+          {branchLabel && (
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <GitBranch className="size-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">{branchLabel}</span>
+            </span>
+          )}
+          <ChangeAmount changes={agent.changes!} language={language} />
+        </ItemButton>
+      ) : (
+        <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
+          {branchLabel && (
+            <span className="inline-flex min-w-0 items-center gap-1">
+              <GitBranch className="size-3 shrink-0" aria-hidden="true" />
+              <span className="truncate">{branchLabel}</span>
+            </span>
+          )}
+          <ChangeAmount changes={agent.changes!} language={language} />
         </span>
-      ),
-    });
-  }
-  if (agent.model) {
-    metaParts.push({
-      key: "model",
-      node: (
-        <span className="min-w-0 text-2xs text-muted-foreground wrap-anywhere">
-          {agent.model}
-        </span>
-      ),
-    });
-  }
-  if (agent.effort) {
-    metaParts.push({
-      key: "effort",
-      node: (
-        <span className="shrink-0 text-2xs text-muted-foreground">
-          {agent.effort}
-        </span>
-      ),
-    });
-  }
-  if (difficultyText) {
-    metaParts.push({
-      key: "difficulty",
-      node: (
-        <span className="shrink-0 text-2xs text-muted-foreground">
-          {difficultyText}
-        </span>
-      ),
-    });
-  }
-
-  const changeNode = hasChanges ? (
-    canOpenDiff ? (
-      <ItemButton
-        kind="inline"
-        data-iori-action="board-agent-diff"
-        onClick={() => onOpenGit(agent.cwd!)}
-        className="inline-flex min-w-0 items-center gap-1.5 rounded-xs px-1 -mx-1 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground [@media(pointer:coarse)]:min-h-10"
-      >
-        {isSeparateWorktree && branchLabel && (
-          <span className="inline-flex min-w-0 items-center gap-1">
-            <GitBranch className="size-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{branchLabel}</span>
-          </span>
-        )}
-        <ChangeAmount changes={agent.changes!} language={language} />
-      </ItemButton>
-    ) : (
-      <span className="inline-flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
-        {isSeparateWorktree && branchLabel && (
-          <span className="inline-flex min-w-0 items-center gap-1">
-            <GitBranch className="size-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{branchLabel}</span>
-          </span>
-        )}
-        <ChangeAmount changes={agent.changes!} language={language} />
-      </span>
-    )
-  ) : null;
+      )
+    ) : null;
 
   const stoppedReason =
     agent.state === "stopped" ? childStatus(agent).description : undefined;
-  const endedItems: { key: string; node: ReactNode }[] = [
-    {
-      key: "outcome",
-      node: agent.decision ? (
-        <span
-          className={cn(
-            group.rejected && "font-medium text-status-failed-text",
-          )}
-        >
-          {`Orchestrator: ${t(agent.decision === "accept" ? "Accepted" : "Rejected")}`}
-        </span>
-      ) : (
-        <span>
-          {[t(state), stoppedReason ? t(stoppedReason) : undefined]
-            .filter(Boolean)
-            .join(" · ")}
-        </span>
-      ),
-    },
-  ];
-  if (revisionsText) {
-    endedItems.push({
-      key: "revisions",
-      node: <span className="tabular-nums">{revisionsText}</span>,
-    });
-  }
-  if (changeNode) {
-    endedItems.push({ key: "changes", node: changeNode });
-  }
-  if (tokensText) {
-    endedItems.push({
-      key: "tokens",
-      node: <span className="tabular-nums">{tokensText}</span>,
-    });
+  const endedItems: { key: string; node: ReactNode }[] = [];
+  if (ended) {
+    if (group.rejected) {
+      endedItems.push({
+        key: "outcome",
+        node: (
+          <span className="font-medium text-status-failed-text">
+            {`Orchestrator: ${t("Rejected")}`}
+          </span>
+        ),
+      });
+    } else if (agent.state === "stopped") {
+      endedItems.push({
+        key: "outcome",
+        node: (
+          <span>
+            {[t("Stopped"), stoppedReason ? t(stoppedReason) : undefined]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        ),
+      });
+    }
+    if (changeNode) {
+      endedItems.push({ key: "changes", node: changeNode });
+    }
+    if (revisionsText) {
+      endedItems.push({
+        key: "revisions",
+        node: <span className="tabular-nums">{revisionsText}</span>,
+      });
+    }
   }
 
   return (
     <div
       data-iori-board-agent={agent.id}
+      onPointerEnter={(event) => {
+        if (
+          event.pointerType === "mouse" &&
+          globalThis.matchMedia?.("(hover: hover)").matches &&
+          planTask
+        ) {
+          onHighlightPlanTask?.(planTask.number);
+        }
+      }}
+      onPointerLeave={() => {
+        if (planTask) onHighlightPlanTask?.(undefined);
+      }}
+      onFocus={(event) => {
+        if (
+          planTask &&
+          event.target instanceof HTMLElement &&
+          event.target.matches(":focus-visible")
+        ) {
+          onHighlightPlanTask?.(planTask.number);
+        }
+      }}
+      onBlur={(event) => {
+        if (
+          planTask &&
+          !event.currentTarget.contains(event.relatedTarget as Node | null)
+        ) {
+          onHighlightPlanTask?.(undefined);
+        }
+      }}
       className={cn(
-        "flex min-w-0 items-start gap-2 py-2",
-        nested ? "pl-5 pr-1" : "px-1",
+        "flex min-w-0 items-start gap-2 px-1.5 py-2 transition-colors",
+        highlighted && "rounded-xs bg-accent/55",
       )}
     >
       <span className="flex h-6 w-3.5 shrink-0 items-center justify-center mobile:h-touch pointer-coarse:h-touch">
         <TaskStatus t={t} iconOnly status={statusForIcon} />
       </span>
       <div className="group/agent min-w-0 flex-1">
-        <div className="flex min-w-0 items-start gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <ItemButton
             kind="row"
             ref={historyTriggerRef}
@@ -390,27 +380,34 @@ export function BoardAgentRow({
               setHistoryHover(false);
               onHistory(agent, event.currentTarget);
             }}
-            className="min-h-6 min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded-xs text-left mobile:min-h-touch pointer-coarse:min-h-touch"
+            className="min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-xs text-left mobile:min-h-touch pointer-coarse:min-h-touch"
           >
+            {(agent.cli || cliDisplayName) && (
+              <>
+                <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
+                  {agent.cli && (
+                    <CliIcon hostKey={host} cli={agent.cli} size={12} />
+                  )}
+                  {cliDisplayName && (
+                    <span className="truncate">{cliDisplayName}</span>
+                  )}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 text-2xs text-muted-foreground/60"
+                >
+                  ·
+                </span>
+              </>
+            )}
             <strong
               className={cn(
-                "max-w-full truncate text-xs font-medium text-foreground",
+                "min-w-0 truncate text-xs font-medium text-foreground",
                 historyHover && "underline underline-offset-3",
               )}
             >
               {role}
             </strong>
-            {metaParts.map((part) => (
-              <Fragment key={part.key}>
-                <span
-                  aria-hidden="true"
-                  className="text-2xs text-muted-foreground/60"
-                >
-                  ·
-                </span>
-                {part.node}
-              </Fragment>
-            ))}
           </ItemButton>
           <div className="flex min-h-6 shrink-0 items-center gap-1 mobile:min-h-touch pointer-coarse:min-h-touch">
             {durationText && (
@@ -489,32 +486,73 @@ export function BoardAgentRow({
           </div>
         </div>
 
-        <ItemButton
-          kind="row"
-          tabIndex={-1}
-          onPointerEnter={(event) => {
-            if (
-              event.pointerType === "mouse" &&
-              globalThis.matchMedia?.("(hover: hover)").matches
-            )
-              setHistoryHover(true);
-          }}
-          onPointerLeave={() => setHistoryHover(false)}
-          onClick={(event) => {
-            setHistoryHover(false);
-            onHistory(agent, historyTriggerRef.current ?? event.currentTarget);
-          }}
-          className="mt-0.5 w-full flex-col items-start gap-0.5 rounded-xs text-left"
-        >
-          <span
-            className={cn(
-              "w-full text-sm text-foreground wrap-anywhere",
-              historyHover && "underline underline-offset-3",
-            )}
+        <div className="mt-0.5 flex min-w-0 flex-col items-start gap-1">
+          {showTaskLink && planTask && taskLabel && (
+            <div className="flex max-w-full min-w-0 items-center gap-1.5">
+              <ItemButton
+                kind="inline"
+                data-iori-action="board-agent-jump-task"
+                data-iori-target-plan-task={planTask.number}
+                title={`${taskLabel}: ${planTask.title}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onJumpPlanTask?.(planTask.number);
+                }}
+                className="group/jump inline-flex w-fit shrink-0 items-center rounded-xs mobile:-my-1.5 mobile:min-h-touch pointer-coarse:-my-1.5 pointer-coarse:min-h-touch"
+              >
+                <span className="shrink-0 rounded-xs bg-muted px-1.5 py-0.5 text-2xs leading-none font-medium tabular-nums text-foreground transition-colors group-hover/jump:bg-accent">
+                  {taskLabel}
+                </span>
+              </ItemButton>
+              {showPlanTaskSubtitle && (
+                <span className="min-w-0 truncate text-2xs text-muted-foreground">
+                  {planTask.title}
+                </span>
+              )}
+            </div>
+          )}
+          {showTaskLink && !planTask && hasPlanTasks && (
+            <Badge
+              variant="outline"
+              className="font-normal text-muted-foreground"
+            >
+              {t("Other")}
+            </Badge>
+          )}
+          <ItemButton
+            kind="row"
+            tabIndex={-1}
+            title={t("Task history")}
+            onPointerEnter={(event) => {
+              if (
+                event.pointerType === "mouse" &&
+                globalThis.matchMedia?.("(hover: hover)").matches
+              )
+                setHistoryHover(true);
+            }}
+            onPointerLeave={() => setHistoryHover(false)}
+            onClick={(event) => {
+              setHistoryHover(false);
+              onHistory(
+                agent,
+                historyTriggerRef.current ?? event.currentTarget,
+              );
+            }}
+            className="w-full min-w-0 flex-col items-start gap-0.5 rounded-xs text-left"
           >
-            {agent.title}
-          </span>
-          {!ended && agent.state !== "failed" && (
+            <span
+              className={cn(
+                "w-full text-sm leading-snug text-foreground wrap-anywhere",
+                historyHover && "underline underline-offset-3",
+              )}
+            >
+              {agent.title}
+            </span>
+          </ItemButton>
+        </div>
+
+        {!ended && agent.state !== "failed" && (
+          <div className="mt-0.5">
             <CurrentOperation
               agent={agent}
               language={language}
@@ -522,8 +560,8 @@ export function BoardAgentRow({
               t={t}
               cliNames={cliNames}
             />
-          )}
-        </ItemButton>
+          </div>
+        )}
 
         {agent.state === "failed" && (
           <AgentFailureDetail failure={agent.failure} t={t} />
@@ -545,7 +583,7 @@ export function BoardAgentRow({
               if (historyTriggerRef.current)
                 onHistory(agent, historyTriggerRef.current);
             }}
-            className="mt-1 flex min-w-0 cursor-pointer flex-wrap items-center gap-x-1.5 gap-y-1 text-2xs text-muted-foreground"
+            className="mt-1 flex min-w-0 cursor-pointer flex-wrap items-center gap-x-1.5 gap-y-1 text-2xs text-muted-foreground empty:hidden"
           >
             <RepeatedOutputLabel
               host={host}
@@ -571,7 +609,6 @@ export function BoardAgentRow({
               t={t}
             />
             {changeNode}
-            {tokensText && <span className="tabular-nums">{tokensText}</span>}
             {revisionsText && (
               <span className="tabular-nums">{revisionsText}</span>
             )}

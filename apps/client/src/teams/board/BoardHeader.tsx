@@ -44,12 +44,13 @@ import { ChangeAmount } from "../ChangeAmount.tsx";
 import { AgentFailureDetail } from "./BoardAgentRow.tsx";
 import { formatUpdatedAgo } from "./board-state.tsx";
 
-const GOAL_CLAMP_LINES = 15;
+const GOAL_CLAMP_LINES = 2;
 
 export function BoardStickyHeader({
   conversation,
   activeParent,
   teamName,
+  hasPlan,
   completedTasks,
   totalTasks,
   t,
@@ -58,6 +59,7 @@ export function BoardStickyHeader({
   conversation: BoardConversation;
   activeParent?: TerminalSummary;
   teamName: string;
+  hasPlan: boolean;
   completedTasks: number;
   totalTasks: number;
   t: (key: string) => string;
@@ -79,7 +81,12 @@ export function BoardStickyHeader({
       data-iori-board-sticky-header=""
       className="w-full border-b border-border bg-background/95 px-4 backdrop-blur-xs @3xl:px-6"
     >
-      <div className="mx-auto flex h-9 w-full max-w-240 items-center justify-between gap-3">
+      <div
+        className={cn(
+          "flex h-9 w-full items-center justify-between gap-3",
+          !hasPlan && "mx-auto max-w-240",
+        )}
+      >
         <div className="min-w-0 flex-1">
           {goal ? (
             <Popover>
@@ -149,8 +156,10 @@ export function BoardHeader({
   conversations,
   conversation,
   teamName,
+  hasPlan,
   completedTasks,
   totalTasks,
+  cancelledTasks = 0,
   changeTotal,
   forgeStatus,
   now,
@@ -171,8 +180,10 @@ export function BoardHeader({
   conversations: BoardConversation[];
   conversation: BoardConversation;
   teamName: string;
+  hasPlan: boolean;
   completedTasks: number;
   totalTasks: number;
+  cancelledTasks?: number;
   changeTotal?: Changes;
   forgeStatus?: ForgeStatus;
   now: number;
@@ -212,19 +223,21 @@ export function BoardHeader({
   const parent =
     activeParent ??
     parents.find((item) => item.teamConversation === conversation.id);
-  const labels = conversations.map((item) => {
-    const terminal = parents.find(
-      (entry) => entry.teamConversation === item.id,
-    );
-    const start = new Date(item.createdAt).toLocaleString(language, {
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
+  const labels = [...conversations]
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((item) => {
+      const terminal = parents.find(
+        (entry) => entry.teamConversation === item.id,
+      );
+      const start = new Date(item.createdAt).toLocaleString(language, {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      return { item, terminal, start };
     });
-    return { item, terminal, start };
-  });
   const plan = conversation.plan;
   const parentFailed =
     parent?.cliStatus?.state === "done" &&
@@ -239,7 +252,7 @@ export function BoardHeader({
       ref={headerRef}
       className="shrink-0 border-b border-border bg-background px-4 pt-2.5 pb-3 @3xl:px-6"
     >
-      <div className="mx-auto w-full max-w-240">
+      <div className={cn("w-full", !hasPlan && "mx-auto max-w-240")}>
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {conversations.length > 1 && (
@@ -378,7 +391,7 @@ export function BoardHeader({
               ref={goalText}
               className={cn(
                 "text-sm leading-relaxed whitespace-pre-wrap text-foreground wrap-anywhere",
-                goalOverflow && !expandGoal && "line-clamp-15",
+                goalOverflow && !expandGoal && "line-clamp-2",
               )}
             >
               {plan.goal}
@@ -404,6 +417,15 @@ export function BoardHeader({
                 {t("{completed} of {total} done")
                   .replace("{completed}", String(completedTasks))
                   .replace("{total}", String(totalTasks))}
+                {cancelledTasks > 0 && (
+                  <>
+                    {t(" · ")}
+                    {t("{count} Cancelled").replace(
+                      "{count}",
+                      String(cancelledTasks),
+                    )}
+                  </>
+                )}
               </span>
               {plan?.updatedAt !== undefined && (
                 <span>{formatUpdatedAgo(now - plan.updatedAt, language)}</span>

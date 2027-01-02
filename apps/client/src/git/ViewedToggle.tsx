@@ -25,7 +25,7 @@ export function ViewedToggle({
       data-iori-action={detail ? "git-diff-viewed" : "git-toggle-viewed"}
       data-path={path}
       onClick={onClick}
-      className="ml-1 shrink-0 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-primary mobile:size-10 pointer-coarse:size-10"
+      className="ml-1 shrink-0 text-muted-foreground aria-pressed:bg-accent aria-pressed:text-primary"
     >
       <Icon aria-hidden="true" />
     </Button>

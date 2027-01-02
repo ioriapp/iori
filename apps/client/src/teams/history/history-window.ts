@@ -5,12 +5,56 @@ import { randomUuid } from "../../random-uuid.ts";
 import { translator } from "../../i18n.ts";
 import { notices } from "../../notices.ts";
 import type { FilesAppearance } from "../../files-appearance.ts";
+import type { CliSummary } from "@iori/protocol";
 import type { Target } from "./history-state.ts";
+import type { AgentStateKey } from "../board/board-state.tsx";
+import type { taskStatus } from "./TaskHistoryStatus.tsx";
 
 export const historyLabel = "popout-task-history";
-export type HistoryWindow = Target &
+type LiveStatus = AgentStateKey | "Rejected";
+/** Delegations of the same Plan task that one Task history can switch between. */
+export type Delegation = {
+  taskId: string;
+  childId?: string;
+  parentTerminalId?: string;
+  title?: string;
+  label: string;
+  cli?: CliSummary;
+  status: ReturnType<typeof taskStatus> | LiveStatus;
+};
+export type DelegationTarget = Target & {
+  plan?: number;
+  liveStatus?: LiveStatus;
+  delegations?: readonly Delegation[];
+};
+export type HistoryWindow = DelegationTarget &
   FilesAppearance & { id: string; connectionId?: string };
 export type HistoryAction = "child" | "parent" | "return";
+
+/** Keep the shown delegation here so that the dialog stays mounted on a switch. */
+export function useDelegation(
+  initial: DelegationTarget,
+  onChange?: (taskId: string) => void,
+) {
+  const [target, setTarget] = useState(() => ({
+    taskId: initial.taskId,
+    childId: initial.childId,
+    parentTerminalId: initial.parentTerminalId,
+    title: initial.title,
+  }));
+  function selectDelegation(taskId: string) {
+    const next = initial.delegations?.find((item) => item.taskId === taskId);
+    if (!next || taskId === target.taskId) return;
+    setTarget({
+      taskId,
+      childId: next.childId,
+      parentTerminalId: next.parentTerminalId,
+      title: next.title ?? initial.title,
+    });
+    onChange?.(taskId);
+  }
+  return { target, selectDelegation };
+}
 
 function setAttached(id: string, attached: boolean) {
   void native
@@ -22,7 +66,11 @@ function setAttached(id: string, attached: boolean) {
     .catch(() => {});
 }
 export function useHistoryWindow(
-  target: Target & { detached?: boolean; onClose: () => void },
+  target: DelegationTarget & {
+    detached?: boolean;
+    onClose: () => void;
+    onSelectDelegation: (taskId: string) => void;
+  },
   actions: { key: HistoryAction; run: () => void }[],
 ) {
   const [fullScreen, setFullScreen] = useState(false);
@@ -42,6 +90,10 @@ export function useHistoryWindow(
       return;
     }
     if (message?.id !== id) return;
+    if (message.kind === "history-delegation") {
+      target.onSelectDelegation(message.taskId);
+      return;
+    }
     if (message.kind === "focus-main") {
       session.current = undefined;
       setPopped(false);
@@ -93,7 +145,17 @@ export function useHistoryWindow(
         void document.documentElement.requestFullscreen?.().catch(() => {});
       return;
     }
-    const { host, taskId, childId, parentTerminalId, title, language } = target;
+    const {
+      host,
+      taskId,
+      childId,
+      parentTerminalId,
+      title,
+      plan,
+      liveStatus,
+      language,
+      delegations,
+    } = target;
     const t = translator(language);
     const root = document.documentElement;
     const id = randomUuid();
@@ -104,7 +166,10 @@ export function useHistoryWindow(
       childId,
       parentTerminalId,
       title,
+      plan,
+      liveStatus,
       language,
+      delegations,
       id,
       connectionId: connection.connectionIdOf(host),
       locale: language,

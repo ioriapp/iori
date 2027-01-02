@@ -48,7 +48,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "./components/ui/popover.tsx";
-import { ToggleGroup, ToggleGroupItem } from "./components/ui/toggle-group.tsx";
+import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs.tsx";
 import {
   Collapsible,
   CollapsibleChevron,
@@ -1114,41 +1114,38 @@ export function Navigation({
   const showActiveCount =
     isMobile && (activeCount > 0 || dataNotices.length === 0);
   const groupToggle = (
-    <ToggleGroup
-      type="single"
-      variant="outline"
-      size="sm"
-      spacing={0}
+    <Tabs
       value={groupMode}
       onValueChange={(value) => {
         if (value === "workspace" || value === "recent") changeGroupMode(value);
       }}
-      aria-label={t("Group")}
       className="min-w-0 shrink-0"
     >
-      <ToggleGroupItem
-        value="workspace"
-        title={t("Group by workspace")}
-        data-iori-action="sidebar-group-workspace"
-        className="min-w-0 px-2 text-xs mobile:min-h-touch pointer-coarse:min-h-touch"
-      >
-        <span className="truncate">{t("Workspace")}</span>
-      </ToggleGroupItem>
-      <ToggleGroupItem
-        value="recent"
-        title={t("Sort by recent input")}
-        data-iori-action="sidebar-group-recent"
-        className="min-w-0 px-2 text-xs mobile:min-h-touch pointer-coarse:min-h-touch"
-      >
-        <span className="truncate">{t("sidebar.recent")}</span>
-      </ToggleGroupItem>
-    </ToggleGroup>
+      <TabsList variant="line" size="sm" aria-label={t("Group")}>
+        <TabsTrigger
+          value="workspace"
+          title={t("Group by workspace")}
+          data-iori-action="sidebar-group-workspace"
+          className="flex-none"
+        >
+          {t("Workspace")}
+        </TabsTrigger>
+        <TabsTrigger
+          value="recent"
+          title={t("Sort by recent input")}
+          data-iori-action="sidebar-group-recent"
+          className="flex-none"
+        >
+          {t("sidebar.recent")}
+        </TabsTrigger>
+      </TabsList>
+    </Tabs>
   );
   const filterButton = (
     <Button
       type="button"
       variant="ghost"
-      size={isMobile ? "default" : "xs"}
+      size="xs"
       aria-pressed={activeOnly}
       aria-label={
         showActiveCount
@@ -1158,10 +1155,10 @@ export function Navigation({
       title={t("Active only")}
       data-iori-action="sidebar-active-filter"
       className={cn(
-        "shrink-0 rounded-md px-2 text-xs transition-colors mobile:min-h-touch pointer-coarse:min-h-touch",
+        "text-xs",
         activeOnly
-          ? "bg-sidebar-primary text-sidebar-primary-foreground hover:bg-sidebar-primary/90 hover:text-sidebar-primary-foreground"
-          : "border border-input text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
+          ? "bg-sidebar-accent font-semibold text-sidebar-foreground hover:bg-sidebar-accent/80 hover:text-sidebar-foreground"
+          : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground",
       )}
       onClick={() => changeFilter(query, !activeOnly)}
     >
@@ -1264,7 +1261,7 @@ export function Navigation({
             )}
           </Button>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <div className="button-target-group flex min-w-0 flex-wrap items-center gap-1.5">
           {groupToggle}
           {filterButton}
           {isMobile && hasAttention && attentionOffscreen && (

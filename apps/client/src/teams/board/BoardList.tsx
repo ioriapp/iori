@@ -1,376 +1,44 @@
-import { useRef, useState } from "react";
-import { Activity, Check, Plus, Target, Users, X } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type {
   BoardAgent,
   BoardConversation,
-  BoardData,
   ChildSummary,
-  PlanActivity,
-  PlanTask,
   TerminalSummary,
 } from "@iori/protocol";
 import { cn } from "cn";
-import { AsyncState } from "../../components/AsyncState.tsx";
-import { Badge } from "../../components/ui/badge.tsx";
 import { TaskHistory, type OpenTeamTerminal } from "../TaskHistory.tsx";
+import { BoardAgents } from "./BoardAgents.tsx";
+import { BoardPlan } from "./BoardPlan.tsx";
+import type { Delegation } from "../history/history-window.ts";
 import {
-  activityDateLabel,
-  clockTimeOf,
-  describePlanActivity,
-  groupActivityByDate,
-  timeOf,
-  type ActivityEventIconKind,
-} from "../board-i18n.ts";
-import { BoardAgentRow } from "./BoardAgentRow.tsx";
-import {
-  agentState,
   groupAgentsByTask,
-  isAttentionAgent,
+  groupStatus,
+  isActiveAgentsGroup,
+  labelDelegations,
   partitionBoardPlan,
-  type GroupedBoardAgent,
+  sortActiveAgentGroups,
 } from "./board-state.tsx";
-
-const graphemeSegmenter =
-  typeof Intl !== "undefined" && "Segmenter" in Intl
-    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-    : undefined;
-
-function splitTitleForInlineBadge(title: string): [string, string] {
-  const trimmed = title.trimEnd();
-  const segments = graphemeSegmenter
-    ? Array.from(graphemeSegmenter.segment(trimmed), (item) => item.segment)
-    : Array.from(trimmed);
-  let kept = 0;
-  let index = segments.length;
-  while (index > 0 && kept < 2) {
-    index -= 1;
-    if (!/^\s+$/u.test(segments[index]!)) kept += 1;
-  }
-  return [segments.slice(0, index).join(""), segments.slice(index).join("")];
-}
-
-function ActivityEventIcon({ icon }: { icon: ActivityEventIconKind }) {
-  switch (icon) {
-    case "done":
-      return (
-        <Check className="size-3.5 text-status-complete" strokeWidth={2.25} />
-      );
-    case "cancel":
-      return <X className="size-3.5 text-muted-foreground" strokeWidth={2} />;
-    case "add":
-      return (
-        <Plus className="size-3.5 text-muted-foreground" strokeWidth={2} />
-      );
-    case "goal":
-      return (
-        <Target className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-      );
-    case "started":
-      return (
-        <span className="inline-block size-2 rounded-full bg-status-running" />
-      );
-    case "reset":
-      return (
-        <span className="inline-block size-2 rounded-full border border-dashed border-status-stopped" />
-      );
-    case "progress":
-    case "updated":
-      return (
-        <span className="inline-block size-1.5 rounded-full bg-muted-foreground/70" />
-      );
-  }
-}
-
-function TaskStateIcon({
-  state,
-}: {
-  state:
-    | "done"
-    | "cancelled"
-    | "failed"
-    | "blocked"
-    | "reported"
-    | "in_progress"
-    | "pending";
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      className="flex h-5 w-3.5 shrink-0 items-center justify-center"
-    >
-      {state === "done" ? (
-        <Check className="size-3.5 text-status-complete" strokeWidth={2.25} />
-      ) : state === "cancelled" ? (
-        <X className="size-3.5 text-muted-foreground" strokeWidth={2} />
-      ) : state === "failed" ? (
-        <X className="size-3.5 text-status-failed-text" strokeWidth={2.25} />
-      ) : state === "blocked" ? (
-        <span className="inline-block size-2 rounded-full bg-status-waiting" />
-      ) : state === "reported" ? (
-        <span className="inline-block size-2 rounded-full bg-status-complete" />
-      ) : state === "in_progress" ? (
-        <span className="status-dot-pulse inline-block size-2 rounded-full bg-status-running" />
-      ) : (
-        <span className="inline-block size-2 rounded-full border border-dashed border-status-stopped" />
-      )}
-    </span>
-  );
-}
-
-function SectionHeading({ title, count }: { title: string; count?: number }) {
-  return (
-    <h2 className="flex items-center gap-2 pb-1.5 font-heading text-xs font-semibold text-muted-foreground">
-      <span>{title}</span>
-      {count !== undefined && (
-        <span className="font-normal tabular-nums">{count}</span>
-      )}
-    </h2>
-  );
-}
-
-function TitleWithAddedBadge({
-  title,
-  added,
-  lineThrough,
-  t,
-}: {
-  title: string;
-  added: boolean;
-  lineThrough?: boolean;
-  t: (key: string) => string;
-}) {
-  if (!added) {
-    return lineThrough ? <span className="line-through">{title}</span> : title;
-  }
-  const [head, tail] = splitTitleForInlineBadge(title);
-  return (
-    <>
-      <span className={cn(lineThrough && "line-through")}>{head}</span>
-      <span className="whitespace-nowrap">
-        <span className={cn(lineThrough && "line-through")}>{tail}</span>
-        <Badge
-          variant="outline"
-          className="ml-1.5 inline-flex h-4 px-1 align-middle text-2xs font-normal text-muted-foreground"
-        >
-          {t("Added")}
-        </Badge>
-      </span>
-    </>
-  );
-}
-
-function TaskAgentGroups({
-  host,
-  parentCwd,
-  groups,
-  nested,
-  terminals,
-  now,
-  language,
-  t,
-  cliNames,
-  onHistory,
-  onOpenTerminal,
-  onOpenGit,
-  onStopChild,
-}: {
-  host: string;
-  parentCwd: string;
-  groups: GroupedBoardAgent[];
-  nested?: boolean;
-  terminals: TerminalSummary[];
-  now: number;
-  language: string;
-  t: (key: string) => string;
-  cliNames: Readonly<Record<string, string>>;
-  onHistory: (agent: BoardAgent, trigger: HTMLButtonElement) => void;
-  onOpenTerminal: OpenTeamTerminal;
-  onOpenGit: (cwd: string) => void;
-  onStopChild?: (child: ChildSummary) => void;
-}) {
-  if (groups.length === 0) return null;
-  return (
-    <div className={cn("divide-y divide-border-subtle", nested && "mt-0.5")}>
-      {groups.map((group) => (
-        <BoardAgentRow
-          key={group.taskId}
-          host={host}
-          parentCwd={parentCwd}
-          group={group}
-          nested={nested}
-          terminals={terminals}
-          now={now}
-          language={language}
-          t={t}
-          cliNames={cliNames}
-          onHistory={onHistory}
-          onOpenTerminal={onOpenTerminal}
-          onOpenGit={onOpenGit}
-          onStopChild={onStopChild}
-        />
-      ))}
-    </div>
-  );
-}
-
-function PlanTaskBlock({
-  task,
-  assigned,
-  host,
-  parentCwd,
-  terminals,
-  now,
-  language,
-  t,
-  cliNames,
-  onHistory,
-  onOpenTerminal,
-  onOpenGit,
-  onStopChild,
-}: {
-  task: PlanTask;
-  assigned: BoardAgent[];
-  host: string;
-  parentCwd: string;
-  terminals: TerminalSummary[];
-  now: number;
-  language: string;
-  t: (key: string) => string;
-  cliNames: Readonly<Record<string, string>>;
-  onHistory: (agent: BoardAgent, trigger: HTMLButtonElement) => void;
-  onOpenTerminal: OpenTeamTerminal;
-  onOpenGit: (cwd: string) => void;
-  onStopChild?: (child: ChildSummary) => void;
-}) {
-  const groups = groupAgentsByTask(assigned);
-  const taskLabel = t("Task {number}").replace("{number}", String(task.number));
-
-  if (task.state === "cancelled") {
-    return (
-      <div data-iori-plan-task={task.number} className="py-2.5">
-        <div className="flex min-w-0 items-start gap-2 px-1">
-          <TaskStateIcon state="cancelled" />
-          <div className="flex min-w-0 flex-1 items-baseline gap-2">
-            <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
-              {taskLabel}
-            </span>
-            <p className="min-w-0 flex-1 text-sm leading-snug text-muted-foreground wrap-anywhere">
-              <TitleWithAddedBadge
-                title={task.title}
-                added={task.added}
-                lineThrough
-                t={t}
-              />
-              {task.reason ? ` · ${task.reason}` : ""}
-            </p>
-          </div>
-        </div>
-        {groups.length > 0 && (
-          <TaskAgentGroups
-            host={host}
-            parentCwd={parentCwd}
-            groups={groups}
-            nested
-            terminals={terminals}
-            now={now}
-            language={language}
-            t={t}
-            cliNames={cliNames}
-            onHistory={onHistory}
-            onOpenTerminal={onOpenTerminal}
-            onOpenGit={onOpenGit}
-            onStopChild={onStopChild}
-          />
-        )}
-      </div>
-    );
-  }
-
-  const latest = assigned.reduce<BoardAgent | undefined>(
-    (newest, agent) =>
-      !newest || agent.createdAt > newest.createdAt ? agent : newest,
-    undefined,
-  );
-  const blocked = groups.find((group) => isAttentionAgent(group.primary));
-  const hasFailed = groups.some((group) => group.primary.state === "failed");
-  const visualState =
-    task.state === "done"
-      ? "done"
-      : blocked
-        ? "blocked"
-        : hasFailed
-          ? "failed"
-          : latest && agentState(latest) === "Reported"
-            ? "reported"
-            : task.state === "in_progress"
-              ? "in_progress"
-              : "pending";
-
-  return (
-    <div data-iori-plan-task={task.number} className="py-2.5">
-      <div className="flex min-w-0 items-start gap-2 px-1">
-        <TaskStateIcon state={visualState} />
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 flex-1 items-baseline gap-2">
-            <span className="shrink-0 text-xs font-medium tabular-nums text-muted-foreground">
-              {taskLabel}
-            </span>
-            <span
-              className={cn(
-                "min-w-0 flex-1 text-sm leading-snug wrap-anywhere",
-                task.state === "done"
-                  ? "text-muted-foreground"
-                  : "text-foreground",
-                task.state === "in_progress" && "font-semibold",
-              )}
-            >
-              <TitleWithAddedBadge
-                title={task.title}
-                added={task.added}
-                t={t}
-              />
-            </span>
-          </div>
-          {task.checkpoint && (
-            <p className="mt-1 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground wrap-anywhere">
-              {task.checkpoint}
-            </p>
-          )}
-        </div>
-      </div>
-
-      {groups.length > 0 && (
-        <TaskAgentGroups
-          host={host}
-          parentCwd={parentCwd}
-          groups={groups}
-          nested
-          terminals={terminals}
-          now={now}
-          language={language}
-          t={t}
-          cliNames={cliNames}
-          onHistory={onHistory}
-          onOpenTerminal={onOpenTerminal}
-          onOpenGit={onOpenGit}
-          onStopChild={onStopChild}
-        />
-      )}
-    </div>
-  );
-}
 
 export function BoardList({
   host,
   parentCwd,
   conversation,
+  activeParent,
   terminals,
   agents,
-  roles,
   cliNames,
+  hasPlan,
+  isTwoColumn,
   now,
   language,
   t,
+  onOpenConversation,
   onOpenTerminal,
   onOpenGit,
   onStopChild,
@@ -378,234 +46,337 @@ export function BoardList({
   host: string;
   parentCwd: string;
   conversation: BoardConversation;
+  activeParent?: TerminalSummary;
   terminals: TerminalSummary[];
   agents: BoardAgent[];
-  roles: BoardData["roles"];
   cliNames: Readonly<Record<string, string>>;
+  hasPlan: boolean;
+  isTwoColumn: boolean;
   now: number;
   language: string;
   t: (key: string) => string;
+  onOpenConversation: (terminalId: string) => void;
   onOpenTerminal: OpenTeamTerminal;
   onOpenGit: (cwd: string) => void;
   onStopChild?: (child: ChildSummary) => void;
 }) {
-  const sectionRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const planScrollRef = useRef<HTMLDivElement>(null);
+  const initialScrolledRef = useRef(false);
+  const userScrolledRef = useRef(false);
+  const highlightTimerRef = useRef<number>(undefined);
+
+  // Only a highlight that starts in Plan also lights up the matching agents.
+  const [planOriginTask, setPlanOriginTask] = useState<number>();
+  const [agentsOriginTask, setAgentsOriginTask] = useState<number>();
+  const [jumpedTask, setJumpedTask] = useState<number>();
+  const jumpingRef = useRef(false);
+  const [pendingJumpTask, setPendingJumpTask] = useState<number>();
+  const [recentlyStoppedTaskIds, setRecentlyStoppedTaskIds] = useState<
+    Set<string>
+  >(() => new Set());
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [showCancelled, setShowCancelled] = useState(false);
+  const [showActivity, setShowActivity] = useState(false);
   const [history, setHistory] = useState<{
     agent: BoardAgent;
     trigger: HTMLButtonElement;
     openId: number;
   }>();
 
-  const openHistory = (agent: BoardAgent, trigger: HTMLButtonElement) =>
-    setHistory({ agent, trigger, openId: performance.now() });
-
   const plan = conversation.plan;
   const partitions = partitionBoardPlan(plan, agents);
-  const activityGroups = groupActivityByDate(plan?.activity ?? []);
-  const otherGroups = groupAgentsByTask(partitions.otherAgents);
   const allGroups = groupAgentsByTask(agents);
-  const visibleRoles = roles.filter(
-    (role) => role.limit !== "" || role.waiting > 0,
+  const activeGroups = sortActiveAgentGroups(
+    allGroups.filter((group) =>
+      isActiveAgentsGroup(
+        group,
+        partitions.taskByNumber,
+        recentlyStoppedTaskIds,
+      ),
+    ),
+    partitions.taskOrder,
   );
-  const isJapanese = language.toLowerCase().startsWith("ja");
+  const activeGroupTaskIds = new Set(activeGroups.map((group) => group.taskId));
+  const endedGroups = allGroups.filter(
+    (group) => !activeGroupTaskIds.has(group.taskId),
+  );
+  const [showFinished, setShowFinished] = useState(activeGroups.length === 0);
+  const highlightedPlanTask = jumpedTask ?? planOriginTask ?? agentsOriginTask;
 
-  const renderRoles = () =>
-    visibleRoles.map((role) => (
-      <span key={role.name} className="inline-flex items-center gap-1">
-        <span>{role.name}</span>
-        <strong className="font-medium text-foreground">
-          {role.used}
-          {role.limit !== "" ? `/${role.limit}` : ""}
-        </strong>
-        {role.waiting > 0 && (
-          <span>
-            {" · "}
-            {t("{count} Waiting").replace("{count}", String(role.waiting))}
-          </span>
+  // Initial scroll in 2-column mode: once per conversation, bring the first
+  // in_progress task (plus 1-2 preceding rows) into view if it sits below the fold,
+  // snapping to a task row top boundary so the first visible row is never half-clipped.
+  // Also re-snap if the scroll pane resizes before the user scrolls (e.g. sidebar animation
+  // clamping scrollTop between row boundaries). Never runs on data/polling updates.
+  const firstInProgressNumber = partitions.inProgressTasks[0]?.number;
+  useLayoutEffect(() => {
+    if (!hasPlan || !isTwoColumn || !partitions.hasPlanTasks) return;
+    const scrollEl = planScrollRef.current;
+    if (!scrollEl) return;
+
+    const snapInitialScroll = () => {
+      if (userScrolledRef.current || scrollEl.clientHeight === 0) return;
+      const maxScroll = Math.max(
+        0,
+        scrollEl.scrollHeight - scrollEl.clientHeight,
+      );
+      if (maxScroll === 0 || firstInProgressNumber === undefined) {
+        scrollEl.scrollTop = 0;
+        return;
+      }
+      const taskEl = scrollEl.querySelector<HTMLElement>(
+        `[data-iori-plan-task="${firstInProgressNumber}"]`,
+      );
+      if (!taskEl) return;
+      const scrollRect = scrollEl.getBoundingClientRect();
+      const taskRect = taskEl.getBoundingClientRect();
+      if (!initialScrolledRef.current && taskRect.bottom <= scrollRect.bottom) {
+        return;
+      }
+      if (scrollEl.scrollTop === 0 && taskRect.bottom <= scrollRect.bottom) {
+        return;
+      }
+
+      const rows = Array.from(
+        scrollEl.querySelectorAll<HTMLElement>("[data-iori-plan-task]"),
+      );
+      const rowTop = (el: HTMLElement) =>
+        el.getBoundingClientRect().top - scrollRect.top + scrollEl.scrollTop;
+
+      const prevOne = taskEl.previousElementSibling as HTMLElement | null;
+      const prevTwo = prevOne?.previousElementSibling as HTMLElement | null;
+      const anchorEl = prevTwo ?? prevOne ?? taskEl;
+      const rawTop = Math.min(maxScroll, Math.max(0, rowTop(anchorEl)));
+      const taskBottom = taskRect.bottom - scrollRect.top + scrollEl.scrollTop;
+      const minAllowedTop = Math.max(0, taskBottom - scrollEl.clientHeight);
+
+      const snappedDown = rows
+        .map((el) => rowTop(el))
+        .filter((top) => top >= minAllowedTop && top <= rawTop)
+        .at(-1);
+      const snappedUp = rows
+        .map((el) => rowTop(el))
+        .find((top) => top >= minAllowedTop && top <= maxScroll);
+      const targetTop = snappedDown ?? snappedUp ?? maxScroll;
+      scrollEl.scrollTop = Math.min(maxScroll, Math.max(0, targetTop));
+    };
+
+    if (!initialScrolledRef.current && scrollEl.clientHeight > 0) {
+      snapInitialScroll();
+      initialScrolledRef.current = true;
+    }
+
+    const markUserScrolled = () => {
+      userScrolledRef.current = true;
+      observer.disconnect();
+    };
+    const observer = new ResizeObserver(() => {
+      if (!userScrolledRef.current) snapInitialScroll();
+    });
+    if (!userScrolledRef.current) {
+      observer.observe(scrollEl);
+      scrollEl.addEventListener("wheel", markUserScrolled, { passive: true });
+      scrollEl.addEventListener("touchstart", markUserScrolled, {
+        passive: true,
+      });
+      scrollEl.addEventListener("pointerdown", markUserScrolled, {
+        passive: true,
+      });
+      scrollEl.addEventListener("keydown", markUserScrolled);
+    }
+    return () => {
+      observer.disconnect();
+      scrollEl.removeEventListener("wheel", markUserScrolled);
+      scrollEl.removeEventListener("touchstart", markUserScrolled);
+      scrollEl.removeEventListener("pointerdown", markUserScrolled);
+      scrollEl.removeEventListener("keydown", markUserScrolled);
+    };
+  }, [hasPlan, isTwoColumn, partitions.hasPlanTasks, firstInProgressNumber]);
+
+  useEffect(() => {
+    return () => window.clearTimeout(highlightTimerRef.current);
+  }, []);
+
+  const handleJumpPlanTask = useCallback(
+    (taskNumber: number) => {
+      const task = partitions.taskByNumber.get(taskNumber);
+      if (!task) return;
+      userScrolledRef.current = true;
+      if (task.state === "done" && !isTwoColumn && !showCompleted) {
+        setShowCompleted(true);
+      }
+      if (task.state === "cancelled" && !showCancelled) {
+        setShowCancelled(true);
+      }
+      setPendingJumpTask(taskNumber);
+    },
+    [partitions.taskByNumber, isTwoColumn, showCompleted, showCancelled],
+  );
+
+  useEffect(() => {
+    if (pendingJumpTask === undefined) return;
+    const taskNumber = pendingJumpTask;
+    const frame = window.requestAnimationFrame(() => {
+      const target = planScrollRef.current?.querySelector<HTMLElement>(
+        `[data-iori-plan-task="${taskNumber}"]`,
+      );
+      if (!target) {
+        setPendingJumpTask(undefined);
+        return;
+      }
+      const prefersReduced =
+        globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ??
+        false;
+      target.scrollIntoView({
+        block: "nearest",
+        behavior: prefersReduced ? "auto" : "smooth",
+      });
+      jumpingRef.current = true;
+      target
+        .querySelector<HTMLButtonElement>("button")
+        ?.focus({ preventScroll: true });
+      jumpingRef.current = false;
+      setJumpedTask(taskNumber);
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = window.setTimeout(
+        () => setJumpedTask(undefined),
+        1800,
+      );
+      setPendingJumpTask(undefined);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [pendingJumpTask, showCompleted, showCancelled]);
+
+  const handleStopChild = useCallback(
+    (child: ChildSummary, taskId: string) => {
+      setRecentlyStoppedTaskIds((current) => {
+        if (current.has(taskId)) return current;
+        const next = new Set(current);
+        next.add(taskId);
+        return next;
+      });
+      onStopChild?.(child);
+    },
+    [onStopChild],
+  );
+
+  const openHistory = useCallback(
+    (agent: BoardAgent, trigger: HTMLButtonElement) => {
+      setHistory({ agent, trigger, openId: performance.now() });
+    },
+    [],
+  );
+
+  // A jump from Agents moves the keyboard focus into Plan, but the highlight
+  // still started in Agents.
+  const highlightFromPlan = useCallback((taskNumber: number | undefined) => {
+    if (!jumpingRef.current) {
+      setPlanOriginTask(taskNumber);
+      if (taskNumber !== undefined) {
+        window.clearTimeout(highlightTimerRef.current);
+        setJumpedTask(undefined);
+      }
+    }
+  }, []);
+
+  const historyGroups = groupAgentsByTask(
+    (history?.agent.plan !== undefined &&
+      partitions.agentsByPlan.get(history.agent.plan)) ||
+      [],
+  );
+  const historyGroup = history
+    ? (allGroups.find((group) => group.taskId === history.agent.task) ??
+      groupAgentsByTask([history.agent])[0])
+    : undefined;
+  const historyDelegations =
+    historyGroups.length > 1
+      ? labelDelegations(historyGroups, cliNames, t).map(
+          ({ group, label }): Delegation => {
+            const { taskId, primary } = group;
+            return {
+              taskId,
+              childId: primary.id,
+              parentTerminalId: primary.parentTerminalId,
+              title: primary.title,
+              label,
+              cli: primary.cli,
+              status: groupStatus(group),
+            };
+          },
+        )
+      : undefined;
+  const historyLiveStatus = historyGroup
+    ? groupStatus(historyGroup)
+    : undefined;
+
+  const stopProp = onStopChild ? handleStopChild : undefined;
+
+  return (
+    <>
+      <div
+        ref={containerRef}
+        data-iori-board-main=""
+        className={cn(
+          "flex flex-1 flex-col",
+          hasPlan
+            ? "[@container(min-width:45rem)]:grid [@container(min-width:45rem)]:grid-cols-[minmax(0,3fr)_minmax(22rem,2fr)] [@container(min-width:45rem)]:[@container(min-height:600px)]:min-h-0 [@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden"
+            : "mx-auto w-full max-w-240",
         )}
-      </span>
-    ));
-
-  const renderActivity = (event: PlanActivity, sourceIndex: number) => {
-    const entry = describePlanActivity(event, t);
-    return (
-      <article
-        key={`${event.at}-${sourceIndex}`}
-        data-iori-board-activity-item={event.kind}
-        className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs leading-5"
       >
-        <span className="inline-flex max-w-full shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <time
-            dateTime={new Date(event.at).toISOString()}
-            title={timeOf(event.at, language)}
-            className={cn(
-              "shrink-0 whitespace-nowrap font-mono leading-5 tabular-nums text-muted-foreground",
-              isJapanese ? "min-w-10" : "min-w-16",
-            )}
-          >
-            {clockTimeOf(event.at, language)}
-          </time>
-          <span
-            aria-hidden="true"
-            className="flex h-5 w-3.5 shrink-0 items-center justify-center"
-          >
-            <ActivityEventIcon icon={entry.icon} />
-          </span>
-          <span className="font-medium leading-5 text-foreground wrap-anywhere">
-            {entry.subject && (
-              <span className="mr-1.5 tabular-nums">{entry.subject}</span>
-            )}
-            <span>{entry.label}</span>
-          </span>
-          {event.request && (
-            <Badge
-              variant="outline"
-              className="h-4 px-1 text-2xs font-normal text-muted-foreground"
-            >
-              {t("Your request")}
-            </Badge>
-          )}
-        </span>
-        {entry.body && (
-          <p
-            className={cn(
-              "min-w-0 max-w-full shrink-0 text-xs leading-5 whitespace-pre-wrap text-muted-foreground wrap-anywhere",
-              entry.body.includes("\n") && "basis-full",
-            )}
-          >
-            {entry.body}
-          </p>
+        {hasPlan && (
+          <BoardPlan
+            scrollRef={planScrollRef}
+            plan={plan}
+            partitions={partitions}
+            activeGroupTaskIds={activeGroupTaskIds}
+            host={host}
+            language={language}
+            t={t}
+            cliNames={cliNames}
+            isTwoColumn={isTwoColumn}
+            highlightedPlanTask={highlightedPlanTask}
+            showCompleted={showCompleted}
+            showCancelled={showCancelled}
+            showActivity={showActivity}
+            className="order-2 border-t border-border [@container(min-width:45rem)]:order-1 [@container(min-width:45rem)]:border-t-0 [@container(min-width:45rem)]:border-r [@container(min-width:45rem)]:border-border [@container(min-width:45rem)]:[@container(min-height:600px)]:min-h-0 [@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden"
+            onToggleCompleted={setShowCompleted}
+            onToggleCancelled={setShowCancelled}
+            onToggleActivity={setShowActivity}
+            onHighlightPlanTask={highlightFromPlan}
+            onHistory={openHistory}
+          />
         )}
-      </article>
-    );
-  };
 
-  const mainTimeline = !partitions.hasPlanTasks ? (
-    agents.length === 0 ? (
-      <AsyncState
-        mode="empty"
-        t={t}
-        className="border-y-0"
-        emptyIcon={<Users className="size-4" aria-hidden="true" />}
-        emptyTitle={t("No agents yet")}
-        errorTitle={t("Could not load Board")}
-      >
-        {null}
-      </AsyncState>
-    ) : (
-      <section className="divide-y divide-border-subtle">
-        <TaskAgentGroups
+        <BoardAgents
           host={host}
           parentCwd={parentCwd}
-          groups={allGroups}
+          conversation={conversation}
+          activeParent={activeParent}
+          hasPlan={hasPlan}
+          partitions={partitions}
+          activeGroups={activeGroups}
+          endedGroups={endedGroups}
           terminals={terminals}
           now={now}
           language={language}
           t={t}
           cliNames={cliNames}
+          highlightedAgentsTask={planOriginTask}
+          showFinished={showFinished}
+          className={cn(
+            hasPlan &&
+              "order-1 [@container(min-width:45rem)]:order-2 [@container(min-width:45rem)]:[@container(min-height:600px)]:min-h-0 [@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden",
+          )}
+          onToggleFinished={setShowFinished}
+          onOpenConversation={onOpenConversation}
+          onJumpPlanTask={handleJumpPlanTask}
+          onHighlightPlanTask={setAgentsOriginTask}
           onHistory={openHistory}
           onOpenTerminal={onOpenTerminal}
           onOpenGit={onOpenGit}
-          onStopChild={onStopChild}
+          onStopChild={stopProp}
         />
-      </section>
-    )
-  ) : (
-    <>
-      <section className="divide-y divide-border">
-        {partitions.tasks.map((task) => (
-          <PlanTaskBlock
-            key={task.number}
-            task={task}
-            assigned={partitions.agentsByPlan.get(task.number) ?? []}
-            host={host}
-            parentCwd={parentCwd}
-            terminals={terminals}
-            now={now}
-            language={language}
-            t={t}
-            cliNames={cliNames}
-            onHistory={openHistory}
-            onOpenTerminal={onOpenTerminal}
-            onOpenGit={onOpenGit}
-            onStopChild={onStopChild}
-          />
-        ))}
-      </section>
-
-      {otherGroups.length > 0 && (
-        <section>
-          <SectionHeading title={t("Other")} count={otherGroups.length} />
-          <div className="divide-y divide-border-subtle border-t border-border-subtle">
-            <TaskAgentGroups
-              host={host}
-              parentCwd={parentCwd}
-              groups={otherGroups}
-              terminals={terminals}
-              now={now}
-              language={language}
-              t={t}
-              cliNames={cliNames}
-              onHistory={openHistory}
-              onOpenTerminal={onOpenTerminal}
-              onOpenGit={onOpenGit}
-              onStopChild={onStopChild}
-            />
-          </div>
-        </section>
-      )}
-    </>
-  );
-
-  return (
-    <>
-      <div
-        ref={sectionRef}
-        data-iori-board-main=""
-        className="flex flex-1 flex-col px-4 pt-3 pb-8 @3xl:px-6"
-      >
-        <div className="mx-auto flex w-full max-w-240 flex-1 flex-col gap-5">
-          {visibleRoles.length > 0 && (
-            <div
-              data-iori-board-roles="inline"
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle pb-2.5 text-xs tabular-nums text-muted-foreground"
-            >
-              {renderRoles()}
-            </div>
-          )}
-
-          {mainTimeline}
-
-          {activityGroups.length > 0 && (
-            <section
-              data-iori-board-activity=""
-              className="flex flex-col gap-4 border-t border-border pt-4"
-            >
-              <h2 className="flex items-center gap-1.5 font-heading text-xs font-semibold text-muted-foreground">
-                <Activity className="size-3.5" aria-hidden="true" />
-                <span>{t("Activity")}</span>
-              </h2>
-              <div className="flex flex-col gap-5">
-                {activityGroups.map((group) => (
-                  <div
-                    key={group.key}
-                    data-iori-board-activity-date={group.key}
-                    className="flex flex-col gap-3"
-                  >
-                    <h3 className="text-2xs font-medium text-muted-foreground">
-                      {activityDateLabel(group.at, language)}
-                    </h3>
-                    <div className="space-y-2">
-                      {group.items.map(({ event, sourceIndex }) =>
-                        renderActivity(event, sourceIndex),
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-        </div>
       </div>
 
       {history && history.agent.conversation === conversation.id && (
@@ -618,13 +389,40 @@ export function BoardList({
           title={history.agent.title}
           trigger={history.trigger}
           onRestoreFocus={() => {
-            const target = sectionRef.current?.querySelector<HTMLButtonElement>(
+            const root = containerRef.current;
+            if (!root) return false;
+            const agentButton = root.querySelector<HTMLButtonElement>(
               `[data-iori-board-agent="${CSS.escape(history.agent.id)}"] button`,
             );
-            if (!target) return false;
-            target.focus({ preventScroll: true });
-            target.scrollIntoView({ block: "nearest" });
+            if (agentButton) {
+              agentButton.focus({ preventScroll: true });
+              agentButton.scrollIntoView({ block: "nearest" });
+              return true;
+            }
+            const planTaskButton =
+              history.agent.plan !== undefined
+                ? root.querySelector<HTMLButtonElement>(
+                    `[data-iori-plan-task="${history.agent.plan}"] button`,
+                  )
+                : null;
+            const fallback =
+              planTaskButton ??
+              root.querySelector<HTMLButtonElement>(
+                '[data-iori-action="board-completed-tasks"], [data-iori-action="board-cancelled"], [data-iori-action="board-finished"]',
+              );
+            if (!fallback) return false;
+            fallback.focus({ preventScroll: true });
+            fallback.scrollIntoView({ block: "nearest" });
             return true;
+          }}
+          delegations={historyDelegations}
+          plan={history.agent.plan}
+          liveStatus={historyLiveStatus}
+          onDelegationChange={(taskId) => {
+            const agent = historyGroups.find(
+              (group) => group.taskId === taskId,
+            )?.primary;
+            if (agent) setHistory({ ...history, agent });
           }}
           language={language}
           onClose={() => setHistory(undefined)}

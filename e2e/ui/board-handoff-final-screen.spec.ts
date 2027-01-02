@@ -94,7 +94,7 @@ test(
       .filter({ hasText: "Handoff work" });
     await expect(handedOffRow).toHaveCount(1);
     await expect(handedOffRow).toContainText("Revisions 1");
-    const handedOff = handedOffRow.getByTitle("Task history");
+    const handedOff = handedOffRow.getByTitle("Task history").first();
     await handedOff.click();
     const history = taskHistory(page);
     const openParent = history.getByRole("button", {

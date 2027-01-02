@@ -143,6 +143,32 @@ test("visible Button variants keep the standard control height", async () => {
   }
 });
 
+test("toggles and framed or small pressed ghost buttons keep the control height", async () => {
+  for (const jsx of [
+    '<ToggleGroupItem value="recent" className="mobile:min-h-touch" />',
+    '<Toggle className="h-10" />',
+    '<Button variant="ghost" className="border border-input mobile:min-h-touch" />',
+    '<Button variant="ghost" size="icon-xs" aria-pressed={viewed} className="mobile:size-10" />',
+  ]) {
+    assert.deepEqual(
+      await lintView(jsx),
+      [["iori/no-button-restyle", "height"]],
+      jsx,
+    );
+  }
+});
+
+test("filled ghost buttons keep the control height", async () => {
+  const errors = await lintView(
+    '<Button variant="ghost" className={cn("mobile:min-h-touch", active ? "bg-sidebar-primary" : "text-muted-foreground")} />',
+  );
+  // The fill itself is also rejected by shadcn/no-restyle.
+  assert.deepEqual(
+    errors.filter(([ruleId]) => ruleId === "iori/no-button-restyle"),
+    [["iori/no-button-restyle", "height"]],
+  );
+});
+
 test("standard buttons, hover rows, tab underlines and shared classes remain valid", async () => {
   assert.deepEqual(
     await lintView(`<>
@@ -151,6 +177,8 @@ test("standard buttons, hover rows, tab underlines and shared classes remain val
     <ItemButton kind="tab" className="rounded-md border-b-2 hover:bg-accent" />
     <ItemButton kind="row" className="border-t border-b hover:bg-accent" />
     <Button variant="ghost" className={workRowMenu} />
+    <Button variant="ghost" className="h-auto min-h-11 w-full justify-start border-transparent hover:bg-accent" />
+    <Button variant="ghost" size="icon-xs" aria-pressed={held} className="cursor-grab mobile:size-10" />
     <div className="[&_button]:h-auto [&_[data-slot=button]]:h-4.5" />
   </>`),
     [],

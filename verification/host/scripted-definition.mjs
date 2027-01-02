@@ -1,3 +1,5 @@
+import { watch } from "node:fs";
+import { readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { quoteShellWord } from "./environment.mjs";
@@ -8,6 +10,7 @@ export async function registerScriptedCli(
   dataRoot,
   {
     id: requestedId,
+    name: requestedName,
     noReady = false,
     resumable = false,
     observeEnvironment = false,
@@ -30,7 +33,7 @@ export async function registerScriptedCli(
     definition: JSON.stringify({
       schema: 1,
       id,
-      name: id,
+      name: requestedName ?? id,
       command: { shell: command },
       // Without an instruction file argument, as Antigravity CLI and
       // OpenCode V1 take their first instruction.
@@ -77,15 +80,67 @@ export async function registerScriptedCli(
   return result.cliId;
 }
 
-export async function actorCommand(terminal, id, command) {
-  await terminal.input(JSON.stringify({ id, command }) + "\r");
-  const prefix = `ACTOR_RESULT:${id}:`;
-  const { output } = await terminal.waitFor(({ output }) => {
-    const start = output.indexOf(prefix);
-    return start !== -1 && output.indexOf("\n", start) !== -1;
+async function readFakeAck(directory, id) {
+  const path = join(directory, `${id}.json`);
+  return new Promise((resolve, reject) => {
+    const watcher = watch(directory, { persistent: false }, (_event, name) => {
+      if (name?.toString() !== `${id}.json`) return;
+      void readFile(path, "utf8")
+        .then((text) => JSON.parse(text))
+        .then((result) => {
+          watcher.close();
+          void unlink(path).catch(() => {});
+          resolve(result);
+        })
+        .catch((error) => {
+          if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) {
+            watcher.close();
+            reject(error);
+          }
+        });
+    });
+    watcher.once("error", reject);
+    void readFile(path, "utf8")
+      .then((text) => JSON.parse(text))
+      .then((result) => {
+        watcher.close();
+        void unlink(path).catch(() => {});
+        resolve(result);
+      })
+      .catch((error) => {
+        if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) {
+          watcher.close();
+          reject(error);
+        }
+      });
   });
-  const start = output.indexOf(prefix) + prefix.length;
-  const result = JSON.parse(output.slice(start, output.indexOf("\n", start)));
+}
+
+export async function actorCommand(terminal, id, command) {
+  const ack = terminal.ackDirectory
+    ? readFakeAck(terminal.ackDirectory, id)
+    : undefined;
+  await terminal.input(JSON.stringify({ id, command }) + "\r");
+  let result;
+  if (ack) result = await ack;
+  else {
+    const prefix = `ACTOR_RESULT:${id}:`;
+    const { output } = await terminal.waitFor(({ output }) => {
+      const start = output.indexOf(prefix);
+      return start !== -1 && output.indexOf("\n", start) !== -1;
+    });
+    const start = output.indexOf(prefix) + prefix.length;
+    result = JSON.parse(output.slice(start, output.indexOf("\n", start)));
+  }
   if (!result.ok) throw new Error(`iori ${command[0]} failed`);
+  return result;
+}
+
+export async function actorHook(terminal, id, event, payload = {}) {
+  if (!terminal.ackDirectory) throw new Error("台本CLIのack先がありません");
+  const ack = readFakeAck(terminal.ackDirectory, id);
+  await terminal.input(JSON.stringify({ id, hook: event, payload }) + "\r");
+  const result = await ack;
+  if (!result.ok) throw new Error(`${event} hook failed`);
   return result;
 }

@@ -12,7 +12,11 @@ import { translator } from "../../i18n.ts";
 import { AsyncState } from "../../components/AsyncState.tsx";
 import { NoticeStack } from "../../components/flow/Toast.tsx";
 import { TaskHistoryDialog } from "./TaskHistoryDialog.tsx";
-import { historyLabel, type HistoryWindow } from "./history-window.ts";
+import {
+  historyLabel,
+  useDelegation,
+  type HistoryWindow,
+} from "./history-window.ts";
 import {
   shouldRefreshTaskHistory,
   type HistoryRequest,
@@ -73,7 +77,18 @@ export function PopoutHistoryApp() {
 
 function HistoryWindowView({ payload }: { payload: HistoryWindow }) {
   const [connections] = useState(() => new PopoutConnection());
-  const { host, taskId } = payload;
+  const { host } = payload;
+  // The main window opens Terminals for this window, so it follows the switch.
+  const { target, selectDelegation } = useDelegation(payload, (taskId) => {
+    void native
+      .popoutEmit(
+        "main",
+        "native://popout-to-main",
+        JSON.stringify({ kind: "history-delegation", id: payload.id, taskId }),
+      )
+      .catch(() => setAttached(false));
+  });
+  const { taskId } = target;
   const [attached, setAttached] = useState(false);
   useEffect(() => {
     let disposed = false;
@@ -212,6 +227,8 @@ function HistoryWindowView({ payload }: { payload: HistoryWindow }) {
     >
       <TaskHistoryDialog
         {...payload}
+        {...target}
+        onSelectDelegation={selectDelegation}
         detached
         request={request}
         revision={revision}

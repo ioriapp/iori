@@ -324,15 +324,15 @@
 
 「追加の指示」は目標欄の「追加の指示で目標を更新」に合わせる。VS CodeやiOSでもInstructionsに「指示」を使う。
 
-| English          | 日本語       |
-| ---------------- | ------------ |
-| Your request     | 追加の指示   |
-| Started          | 開始         |
-| Progress updated | 進捗を更新   |
-| Updated          | 更新         |
-| Moved to waiting | 未着手に戻す |
-| Goal set         | 目標を設定   |
-| Goal updated     | 目標を変更   |
+| English          | 日本語     |
+| ---------------- | ---------- |
+| Your request     | 追加の指示 |
+| Started          | 開始       |
+| Progress updated | 進捗を更新 |
+| Updated          | 更新       |
+| Not started      | 未開始     |
+| Goal set         | 目標を設定 |
+| Goal updated     | 目標を変更 |
 
 ### BoardとRecordsのタスクの履歴
 
@@ -527,6 +527,7 @@ Gitの操作名はcommit・push・fetchの表記を保つ。「分岐」はVS Co
 | 定義・製品のバージョン               | バージョン      | Version                         |
 | 通知の件数                           | 通知 1件        | 1 notification                  |
 | 完了の件数                           | 完了 3件        | 3 finished                      |
+| 失敗の件数                           | 失敗 {count}件  | {count} Failed                  |
 | 使用トークン量                       | トークン 412k   | 412k tokens                     |
 
 ## 表記

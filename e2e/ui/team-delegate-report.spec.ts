@@ -69,7 +69,7 @@ test(
       .locator("[data-iori-board-agent]")
       .filter({ hasText: "UI result" });
     const viewHistoryAndOpenChild = async () => {
-      const trigger = result.getByTitle("Task history");
+      const trigger = result.getByTitle("Task history").first();
       await trigger.click();
       const history = taskHistory(page);
       await expect(

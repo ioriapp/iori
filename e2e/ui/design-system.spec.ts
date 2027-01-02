@@ -517,6 +517,30 @@ test.describe("モバイル幅の操作", { tag: ["@phone", "@web-only"] }, () =
     await checkFiles(44);
   });
 
+  test("一覧の表示切替とBoardのボタンは、タッチ操作でも見た目の高さがPCと同じ範囲に収まる", async ({
+    page,
+    registeredApp: app,
+  }) => {
+    await openSidebarRows(page, app);
+    for (const control of [
+      page.getByRole("tab", { name: "Workspace", exact: true }),
+      page.getByRole("tab", { name: "Recent", exact: true }),
+      page.getByRole("button", { name: /^Active only/ }),
+    ])
+      await checkButtonHeight(control);
+    await page
+      .getByRole("button", { name: "Board · Release team", exact: true })
+      .tap();
+    const board = page.locator('[data-iori-view="board"]');
+    await expect(board).toBeVisible();
+    for (const action of [
+      "board-open-conversation",
+      "board-menu",
+      "board-orchestrator-terminal",
+    ])
+      await checkButtonHeight(board.locator(`[data-iori-action="${action}"]`));
+  });
+
   test("幅320pxでもFilesの編集時にパスが読める", async ({
     page,
     registeredApp: app,

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { launch } from "./fixtures/journeys.ts";
+import type { Page } from "@playwright/test";
+import { createTeam, launch } from "./fixtures/journeys.ts";
 import { prepareReview, taskHistory } from "./fixtures/task-history.ts";
 import {
   type App,
@@ -64,6 +65,7 @@ async function captureTaskHistoryScreenshots(
     .locator("[data-iori-board-agent]")
     .filter({ hasText: "Inspect display name" })
     .getByTitle("Task history")
+    .first()
     .click();
   await expect(
     history.getByRole("button", { name: /Delegated/ }),
@@ -124,7 +126,7 @@ test(
     const row = page
       .locator("[data-iori-board-agent]")
       .filter({ hasText: "Review release" });
-    const agent = row.getByTitle("Task history");
+    const agent = row.getByTitle("Task history").first();
     const openTerminal = row.getByRole("button", {
       name: "Open Worker’s Terminal",
       exact: true,
@@ -246,7 +248,8 @@ test(
       .click();
     await expect(page.locator("html:fullscreen")).toHaveCount(0);
 
-    // The long goal puts the finished group below the fold on a single-column Board.
+    // Finishing while history is open moves the child into the collapsed finished list
+    // and closing history restores focus to that collapsible trigger inside the viewport.
     const originalSize = page.viewportSize()!;
     await page.setViewportSize({ width: 960, height: 540 });
     await app.input(
@@ -272,12 +275,15 @@ test(
         ],
       }) + "\r",
     );
-    await expect(row).toContainText("Orchestrator: Accepted");
-    await expect(history).toBeVisible();
+    await expect(
+      history.getByText("Accepted", { exact: true }).first(),
+    ).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(row.getByTitle("Task history")).toBeFocused();
-    await expect(row).toBeInViewport();
+    const finishedToggle = page.locator('[data-iori-action="board-finished"]');
+    await expect(finishedToggle).toBeFocused();
+    await expect(finishedToggle).toBeInViewport();
     await page.setViewportSize(originalSize);
+    await finishedToggle.click();
     await row
       .getByRole("button", {
         name: "Open Worker’s Terminal (read-only)",
@@ -325,7 +331,7 @@ test(
       .locator("[data-iori-board-agent]")
       .filter({ hasText: "Review release" });
     const childId = await row.getAttribute("data-iori-board-agent");
-    await row.getByTitle("Task history").click();
+    await row.getByTitle("Task history").first().click();
     const history = taskHistory(page);
     await expect(
       history.getByRole("button", {
@@ -360,7 +366,7 @@ test(
     const row = page
       .locator("[data-iori-board-agent]")
       .filter({ hasText: "Review release" });
-    const trigger = row.getByTitle("Task history");
+    const trigger = row.getByTitle("Task history").first();
     await trigger.tap();
     const history = taskHistory(page);
     const message = history
@@ -494,7 +500,7 @@ test(
     const row = page
       .locator("[data-iori-board-agent]")
       .filter({ hasText: "Inspect display name" });
-    await row.getByTitle("Task history").click();
+    await row.getByTitle("Task history").first().click();
     const history = taskHistory(page);
     const messages = history.getByRole("navigation", { name: "Message list" });
     await expect(
@@ -600,7 +606,7 @@ test(
     });
     await page.reload();
     await page.getByRole("tab", { name: "Board", exact: true }).click();
-    await row.getByTitle("Task history").click();
+    await row.getByTitle("Task history").first().click();
     await expect(
       messages.getByRole("heading", { name: "Worker", exact: true }),
     ).toBeVisible();
@@ -756,7 +762,7 @@ test(
     ]);
 
     await page.locator('[data-iori-tab-kind="board"]').click();
-    await row.getByTitle("Task history").click();
+    await row.getByTitle("Task history").first().click();
     const history = taskHistory(page);
     await expect(history.getByText("Difficulty Medium")).toBeVisible();
     const firstHeading = history.getByRole("heading", {
@@ -791,5 +797,115 @@ test(
     await expect(firstBlock.getByText(/^\+\d+$/)).toBeVisible();
     await expect(firstBlock.getByText(/^−\d+$/)).toBeVisible();
     await expect(firstBlock.getByText(/^· \d+ files?$/)).toBeVisible();
+  },
+);
+
+async function openParallelDelegations(
+  page: Page,
+  app: App,
+  titles: string[],
+  mobile = false,
+) {
+  await createTeam(app, { name: "Parallel team" });
+  await app.open(page);
+  await openFolder(page, app, mobile);
+  await launch(page, "Parallel team");
+  const parent = await terminalId(visibleTerminal(page));
+  await app.terminalText(parent, "ACTOR_PROMPT:");
+  await actorCommand(app, parent, "add", [
+    "plan",
+    "add",
+    "--title",
+    "Build the release",
+  ]);
+  for (const [index, title] of titles.entries())
+    await actorCommand(app, parent, `delegate-${index}`, [
+      "delegate",
+      "--role",
+      "Worker",
+      "--difficulty",
+      "medium",
+      "--title",
+      title,
+      "--worktree",
+      "parent",
+      "--plan",
+      "1",
+      "--body",
+      `Instructions: ${title}`,
+    ]);
+  const history = taskHistory(page);
+  return {
+    task: page.locator('[data-iori-plan-task="1"]'),
+    history,
+    body: history.locator('[data-iori-part="issue-markdown"]'),
+    switcher: history.locator(
+      '[data-iori-action="task-history-delegation-switcher"]',
+    ),
+  };
+}
+
+test(
+  "PCのPlanのCLIアイコンと残りのメニューから選んだ委譲の履歴を開き、開いたまま別の委譲に切り替えられる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    const { task, history, body, switcher } = await openParallelDelegations(
+      page,
+      app,
+      ["Build Linux", "Build macOS", "Build Windows", "Build Web"],
+    );
+    await page.getByRole("tab", { name: "Board", exact: true }).click();
+    const icons = task.locator('[data-iori-action="board-plan-cli-history"]');
+    await expect(icons).toHaveCount(2);
+    const second = task.getByRole("button", { name: /Worker #2/ });
+    await second.click();
+    await expect(body).toHaveText("Instructions: Build macOS");
+
+    await switcher.click();
+    await page.getByRole("menuitemradio", { name: /Worker #1/ }).click();
+    await expect(body).toHaveText("Instructions: Build Linux");
+    await expect(switcher).toContainText("Worker #1");
+    // Focus stays on the switcher, so the dialog was not closed and reopened.
+    await expect(switcher).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(history).toBeHidden();
+    await expect(second).toBeFocused();
+
+    const more = task.locator('[data-iori-action="board-plan-more-history"]');
+    await expect(more).toHaveText("+2");
+    await more.click();
+    await page.getByRole("menuitem", { name: /Worker #4/ }).click();
+    await expect(body).toHaveText("Instructions: Build Web");
+  },
+);
+
+test(
+  "スマホではPlanの行から履歴を開き、開いたまま別の委譲に切り替えられる",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { task, history, body, switcher } = await openParallelDelegations(
+      page,
+      app,
+      ["Build Linux", "Build macOS"],
+      true,
+    );
+    await page
+      .getByRole("navigation", { name: "Workspace" })
+      .getByRole("button", { name: "Board" })
+      .tap();
+    const row = task.locator('[data-iori-action="board-plan-task-history"]');
+    await expect(row).toBeVisible();
+    await expect(
+      task.locator('[data-iori-action="board-plan-cli-history"]'),
+    ).toHaveCount(0);
+    await row.tap();
+    await expect(history).toContainText("Build macOS");
+    await switcher.tap();
+    await page.getByRole("menuitemradio", { name: /Worker #1/ }).tap();
+    await expect(history).toContainText("Build Linux");
+    await expect(switcher).toBeFocused();
+    await history.getByRole("button", { name: /Delegated/ }).tap();
+    await expect(body).toHaveText("Instructions: Build Linux");
   },
 );

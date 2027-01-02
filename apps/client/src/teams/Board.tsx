@@ -94,6 +94,10 @@ export function Board({
   const [forgeStatus, setForgeStatus] = useState<ForgeStatus | undefined>(() =>
     forgeMark(host, cwd),
   );
+  const [isTwoColumn, setIsTwoColumn] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= 1080,
+  );
+  const containerRef = useRef<HTMLDivElement>(null);
   const boardRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLElement>(null);
   const [stickyVisible, setStickyVisible] = useState(false);
@@ -107,6 +111,19 @@ export function Board({
       samePath(item.worktreePath ?? item.cwd, cwd),
   );
   const parentIds = JSON.stringify(parents.map((item) => item.id));
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = (width: number) => setIsTwoColumn(width >= 720);
+    update(el.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry) update(entry.contentRect.width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     setForgeStatus(forgeMark(host, cwd));
@@ -311,9 +328,8 @@ export function Board({
   const agents =
     data?.agents.filter((agent) => agent.conversation === conversation?.id) ??
     [];
-  const conversationRoles =
-    data?.roles.filter((role) => role.conversation === conversation?.id) ?? [];
   const partitions = partitionBoardPlan(conversation?.plan, agents);
+  const hasPlan = partitions.hasPlanTasks || Boolean(conversation?.plan?.goal);
 
   const cliNames: Record<string, string> = {};
   for (const entry of data?.usage ?? []) cliNames[entry.cli] = entry.name;
@@ -462,7 +478,12 @@ export function Board({
   const content = (
     <>
       {failed && data !== undefined && (
-        <div className="mx-auto w-full max-w-240 px-4 pt-3 @3xl:px-6">
+        <div
+          className={cn(
+            "w-full px-4 pt-3 @3xl:px-6",
+            !hasPlan && "mx-auto max-w-240",
+          )}
+        >
           <div
             role="alert"
             className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-3.5 py-2 text-xs text-foreground"
@@ -499,8 +520,10 @@ export function Board({
               conversations={data.conversations}
               conversation={conversation}
               teamName={teamName}
+              hasPlan={hasPlan}
               completedTasks={partitions.completedPlanTasks}
               totalTasks={partitions.totalActivePlanTasks}
+              cancelledTasks={partitions.cancelledPlanTasks}
               changeTotal={changeTotal}
               forgeStatus={forgeStatus}
               now={now}
@@ -522,6 +545,7 @@ export function Board({
               visible={visible}
               requests={attentionRequests}
               teamId={conversation.teamId}
+              hasPlan={hasPlan}
               now={now}
               t={t}
               onOpenTerminal={onOpenTerminal}
@@ -533,13 +557,16 @@ export function Board({
               host={host}
               parentCwd={cwd}
               conversation={conversation}
+              activeParent={activeParent}
               terminals={terminals}
               agents={agents}
-              roles={conversationRoles}
               cliNames={cliNames}
+              hasPlan={hasPlan}
+              isTwoColumn={isTwoColumn}
               now={now}
               language={language}
               t={t}
+              onOpenConversation={onOpenTerminal}
               // Task history may still link to the pre-handoff parent.
               onOpenTerminal={(id, screen) =>
                 onOpenTerminal(screen ? id : (activeParent?.id ?? id), screen)
@@ -554,11 +581,15 @@ export function Board({
   );
 
   return (
-    <div className="@container-size h-full min-h-0">
+    <div ref={containerRef} className="@container-size h-full min-h-0">
       <div
         ref={boardRef}
         data-iori-view="board"
-        className="flex h-full min-h-0 flex-col overflow-auto bg-background text-foreground [scrollbar-gutter:stable]"
+        className={cn(
+          "flex h-full min-h-0 flex-col overflow-auto bg-background text-foreground [scrollbar-gutter:stable]",
+          hasPlan &&
+            "[@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden [@container(min-width:45rem)]:[@container(min-height:600px)]:[scrollbar-gutter:auto]",
+        )}
       >
         {conversation && data && (
           <div className="sticky top-0 z-(--z-sticky) h-0 w-full shrink-0 overflow-visible mobile:hidden">
@@ -568,6 +599,7 @@ export function Board({
                 conversation={conversation}
                 activeParent={activeParent}
                 teamName={teamName}
+                hasPlan={hasPlan}
                 completedTasks={partitions.completedPlanTasks}
                 totalTasks={partitions.totalActivePlanTasks}
                 t={t}
@@ -576,7 +608,13 @@ export function Board({
             )}
           </div>
         )}
-        <div className="flex flex-1 flex-col [&_:is(a,button,input,select,textarea,[tabindex])]:scroll-mt-12 mobile:[&_:is(a,button,input,select,textarea,[tabindex])]:scroll-mt-0">
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 flex-col [&_:is(a,button,input,select,textarea,[tabindex])]:scroll-mt-12 mobile:[&_:is(a,button,input,select,textarea,[tabindex])]:scroll-mt-0",
+            hasPlan &&
+              "[@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden",
+          )}
+        >
           {content}
         </div>
       </div>

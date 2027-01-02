@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { TaskContentData } from "@iori/protocol";
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Ellipsis,
@@ -11,6 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "cn";
+import { CliIcon } from "../../CliIcon.tsx";
 import { MasterDetailLayout } from "../../components/NavList.tsx";
 import { AsyncState } from "../../components/AsyncState.tsx";
 import { translator } from "../../i18n.ts";
@@ -39,6 +41,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu.tsx";
 import {
@@ -92,6 +96,7 @@ export function TaskHistoryDialog(
     revision: number;
     detached?: boolean;
     attached?: boolean;
+    onSelectDelegation: (taskId: string) => void;
     forwardAction?: (action: HistoryAction) => void;
   },
 ) {
@@ -146,13 +151,37 @@ export function TaskHistoryDialog(
   const [view, setView] = useState<View>({});
   const reader = useRef<{ closeFind: () => boolean }>(null);
   const returnFile = useRef<string | undefined>(undefined);
+  // Nothing of the previous delegation may stay while the next one loads.
+  const [shownTaskId, setShownTaskId] = useState(taskId);
+  if (shownTaskId !== taskId) {
+    setShownTaskId(taskId);
+    setState(undefined);
+    setFailure(undefined);
+    setSelected(undefined);
+    setDetail(false);
+    setView({});
+  }
+  const delegation = props.delegations?.find((item) => item.taskId === taskId);
   const file = entry?.attachments.find(
     (item) => item.attachmentId === view.fileId,
   );
   const quote = !!view.quote;
-  const key = JSON.stringify([entry?.eventId, file?.attachmentId, quote]);
+  const key = JSON.stringify([
+    taskId,
+    entry?.eventId,
+    file?.attachmentId,
+    quote,
+  ]);
   const task = data?.task;
+  const planNumber = task?.plan ?? props.plan;
   const title = task?.title ?? props.title;
+  const liveStatus = delegation?.status ?? props.liveStatus;
+  const taskStatusValue =
+    task?.status || task?.decision ? taskStatus(task) : undefined;
+  const headerStatus =
+    liveStatus === "Finished" && taskStatusValue === "Accepted"
+      ? "Accepted"
+      : (liveStatus ?? taskStatusValue);
   const person = data?.participants.find((p) => p.childId === entry?.childId);
   const multipleParticipants = (data?.participants.length ?? 0) > 1;
   const agent = agentName(person, t, multipleParticipants);
@@ -245,12 +274,13 @@ export function TaskHistoryDialog(
     returnFile.current = file?.attachmentId;
     setView({ quote });
   }
+  const viewKey = (eventId: string) => JSON.stringify([taskId, eventId]);
   function select(next: number) {
-    if (entry) views.set(entry.eventId, view);
+    if (entry) views.set(viewKey(entry.eventId), view);
     const id = entries[next]!.eventId;
     setSelected(id);
     setDetail(true);
-    setView(views.get(id) ?? {});
+    setView(views.get(viewKey(id)) ?? {});
     setState((old) =>
       old && old.unread.includes(id) ? { ...old, unread: [] } : old,
     );
@@ -379,9 +409,7 @@ export function TaskHistoryDialog(
           <div className="flex items-center gap-x-2 mobile:min-h-11 mobile:items-start mobile:pr-10">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 mobile:min-h-11">
               <DialogTitle>{t("Task history")}</DialogTitle>
-              {(task?.status || task?.decision) && (
-                <TaskStatus t={t} status={taskStatus(task)} />
-              )}
+              {headerStatus && <TaskStatus t={t} status={headerStatus} />}
               {difficulty && (
                 <span className="text-xs text-muted-foreground">
                   {t("Difficulty {difficulty}").replace(
@@ -469,13 +497,57 @@ export function TaskHistoryDialog(
           </div>
           <DialogDescription className="flex max-h-[15dvh] flex-wrap items-baseline gap-x-3 gap-y-1 overflow-y-auto text-xs wrap-anywhere">
             <span className="text-sm font-medium wrap-anywhere text-foreground">
-              {task?.plan !== undefined &&
-                t("Task {number}").replace("{number}", String(task.plan)) +
+              {planNumber !== undefined &&
+                t("Task {number}").replace("{number}", String(planNumber)) +
                   " · "}
               {title}
             </span>
             {(split || !detail) && task?.reason && <span>{task.reason}</span>}
           </DialogDescription>
+          {props.delegations && props.delegations.length > 1 && delegation && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  data-iori-action="task-history-delegation-switcher"
+                  className="-ml-1.5 max-w-full gap-1.5 self-start px-1.5 text-xs font-medium text-foreground hover:bg-accent"
+                >
+                  {delegation.cli && (
+                    <CliIcon hostKey={host} cli={delegation.cli} size={14} />
+                  )}
+                  <span className="truncate">{delegation.label}</span>
+                  <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                className="max-w-[min(90vw,28rem)]"
+              >
+                <DropdownMenuRadioGroup
+                  value={taskId}
+                  onValueChange={props.onSelectDelegation}
+                >
+                  {props.delegations.map((item) => (
+                    <DropdownMenuRadioItem
+                      key={item.taskId}
+                      value={item.taskId}
+                      className="mobile:min-h-touch pointer-coarse:min-h-touch"
+                    >
+                      {item.cli && (
+                        <CliIcon hostKey={host} cli={item.cli} size={14} />
+                      )}
+                      <span className="min-w-0 flex-1 wrap-anywhere">
+                        {item.label}
+                      </span>
+                      <TaskStatus status={item.status} t={t} />
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </DialogHeader>
         <div className="relative flex min-h-0 flex-1">
           <AsyncState

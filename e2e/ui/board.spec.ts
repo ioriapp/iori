@@ -102,15 +102,20 @@ test(
     const normalTask = board
       .locator('[data-iori-plan-task="1"]')
       .getByText("Keep release notes updated", { exact: true });
-    const cancelledParagraph = board.locator('[data-iori-plan-task="2"] p');
-    const cancelledTitle = cancelledParagraph.getByText("Drop legacy script", {
-      exact: true,
-    });
+    const cancelledTitle = board
+      .locator('[data-iori-plan-task="2"]')
+      .getByText("Drop legacy script", { exact: true });
+    const cancelledLine = cancelledTitle.locator("..");
     await expect(
       board.locator('[data-iori-plan-task="1"]').getByText("Task 1", {
         exact: true,
       }),
     ).toBeVisible();
+    const cancelled = board.locator('[data-iori-action="board-cancelled"]');
+    await expect(cancelled).toContainText("1 Cancelled");
+    await expect(cancelled).toHaveAttribute("aria-expanded", "false");
+    await expect(board.locator('[data-iori-plan-task="2"]')).toHaveCount(0);
+    await cancelled.click();
     await expect(
       board.locator('[data-iori-plan-task="2"]').getByText("Task 2", {
         exact: true,
@@ -120,13 +125,16 @@ test(
       "text-decoration-line",
       "line-through",
     );
-    await expect(cancelledParagraph).toHaveCSS("text-decoration-line", "none");
-    await expect(cancelledParagraph).toContainText("· Superseded");
+    await expect(cancelledLine).toHaveCSS("text-decoration-line", "none");
+    await expect(cancelledLine).toContainText("· Superseded");
     const normalBox = (await normalTask.boundingBox())!;
     const cancelledBox = (await cancelledTitle.boundingBox())!;
     expect(Math.abs(cancelledBox.x - normalBox.x)).toBeLessThanOrEqual(1);
 
-    // Activity is always expanded below the plan list and uses event-based wording.
+    const activityToggle = board.locator('[data-iori-action="board-activity"]');
+    await expect(activityToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(board.locator("[data-iori-board-activity]")).toHaveCount(0);
+    await activityToggle.click();
     const activity = board.locator("[data-iori-board-activity]");
     await expect(activity).toBeVisible();
     await expect(activity).toContainText("Task 2");

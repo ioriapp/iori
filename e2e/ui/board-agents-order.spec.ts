@@ -98,6 +98,13 @@ test(
     const secondChildId = (await secondRow.getAttribute("data-iori-child-id"))!;
 
     await openBoardFromStart(page);
+    const board = page.locator('[data-iori-view="board"]');
+    await expect(board.locator("[data-iori-board-plan]")).toHaveCount(0);
+    const agentEntries = board.locator(
+      "[data-iori-board-agents] [data-iori-board-orchestrator], [data-iori-board-agents] [data-iori-board-agent]",
+    );
+    await expect(agentEntries.first()).toContainText("Orchestrator");
+    await expect(agentEntries.nth(1)).toContainText("First task");
     const agentRows = page.locator("[data-iori-board-agent]");
     await expect(agentRows).toContainText(["First task", "Second task"]);
 
@@ -134,6 +141,92 @@ test(
     await expect(
       page.locator(`[data-iori-board-agent="${secondChildId}"]`),
     ).toContainText("Question");
+  },
+);
+
+test(
+  "PlanがないBoardで稼働中の子が0件なら完了・停止の担当を開いて履歴と読み取り専用Terminalを確認できる",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await createTeam(app, { name: "Board ended team" });
+    await app.open(page);
+    await openFolder(page, app);
+    await launch(page, "Board ended team");
+    const parentId = await terminalId(visibleTerminal(page));
+    await app.terminalText(parentId, "ACTOR_PROMPT:");
+    const finished = await actorCommand(app, parentId, "delegate-finished", [
+      "delegate",
+      "--role",
+      "Worker",
+      "--difficulty",
+      "medium",
+      "--title",
+      "Finished task",
+      "--worktree",
+      "parent",
+      "--body",
+      "Complete this work.",
+    ]);
+    const stopped = await actorCommand(app, parentId, "delegate-stopped", [
+      "delegate",
+      "--role",
+      "Worker",
+      "--difficulty",
+      "medium",
+      "--title",
+      "Stopped task",
+      "--worktree",
+      "parent",
+      "--body",
+      "Stop this work.",
+    ]);
+    const finishedId = finished.data!.child!;
+    const stoppedId = stopped.data!.child!;
+    await actorCommand(app, parentId, "finish-child", [
+      "finish",
+      finishedId,
+      "--decision",
+      "accept",
+      "--reason",
+      "Verified",
+      "--worktree",
+      "keep",
+    ]);
+    await actorCommand(app, parentId, "stop-child", ["stop", stoppedId]);
+
+    await openBoardFromStart(page);
+    const board = page.locator('[data-iori-view="board"]');
+    await expect(board.locator("[data-iori-board-plan]")).toHaveCount(0);
+    await expect(
+      board.locator("[data-iori-board-agents]").getByRole("heading", {
+        name: /^Agents/,
+      }),
+    ).toBeVisible();
+    const finishedToggle = board.locator('[data-iori-action="board-finished"]');
+    await expect(finishedToggle).toBeVisible();
+    await expect(finishedToggle).toHaveAttribute("aria-expanded", "true");
+    const finishedRow = board
+      .locator("[data-iori-board-agent]")
+      .filter({ hasText: "Finished task" });
+    const stoppedRow = board
+      .locator("[data-iori-board-agent]")
+      .filter({ hasText: "Stopped task" });
+    await expect(finishedRow).toBeVisible();
+    await expect(stoppedRow).toContainText("Stopped");
+    await finishedRow.getByTitle("Task history").first().click();
+    const history = taskHistory(page);
+    await expect(history).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(history).toBeHidden();
+    await stoppedRow
+      .getByRole("button", {
+        name: "Open Worker’s Terminal (read-only)",
+        exact: true,
+      })
+      .click();
+    await expect(
+      visibleTerminal(page).getByText("Read-only", { exact: true }),
+    ).toBeVisible();
   },
 );
 
@@ -226,7 +319,11 @@ test(
     const planTask = page.locator("[data-iori-plan-task]");
     await expect(planTask).toHaveCount(1);
     await expect(planTask).toContainText("Release work");
-    await expect(planTask).toContainText(/Second attempt[\s\S]*Parallel check/);
+    await expect(rows).toContainText(["Second attempt", "Parallel check"]);
+    const agents = page.locator("[data-iori-board-agents]");
+    await expect(
+      agents.locator("[data-iori-board-orchestrator]").first(),
+    ).toContainText("Orchestrator");
     await expect(
       page.locator(`[data-iori-board-agent="${childA}"]`),
     ).toHaveCount(0);

@@ -10,7 +10,6 @@ import {
   openFolder,
   visibleTerminal,
   terminalId,
-  sendLine,
 } from "./fixtures/test.ts";
 
 const goal = "Review the release packages\n\nCheck the upgrade path.";
@@ -67,6 +66,8 @@ async function openReleaseBoard(
       `Review build ${n}`,
       "--worktree",
       "parent",
+      "--plan",
+      String(n),
       "--body",
       "Check the package.",
     ]);
@@ -102,8 +103,8 @@ async function openReleaseBoard(
     agent,
     firstAgent: agent("Review build 1"),
     lastAgent: agent("Review build 16"),
-    firstPendingTask: task("Verify package 2"),
-    lastPendingTask: task("Verify package 16"),
+    firstWorkingTask: task("Verify package 2"),
+    lastWorkingTask: task("Verify package 16"),
   };
 }
 
@@ -116,99 +117,104 @@ async function openBoardTeam(page: Page, app: App, name: string) {
     .locator('[data-iori-view="workspace-start"]')
     .getByRole("button", { name, exact: true })
     .click();
-  const terminal = visibleTerminal(page);
-  const parentId = await terminalId(terminal);
+  const parentId = await terminalId(visibleTerminal(page));
   await app.terminalText(parentId, "ACTOR_PROMPT:");
   const run = async (id: string, command: string[]) => {
-    await sendLine(terminal, JSON.stringify({ id, command }));
-    const result = await app.terminalText(
+    await app.input(parentId, JSON.stringify({ id, command }) + "\r");
+    const output = await app.terminalText(
       parentId,
       new RegExp(`ACTOR_RESULT:${id}:.*\\r?\\n`),
     );
-    expect(result).toContain('"ok":true');
+    const line = output.match(
+      new RegExp(`ACTOR_RESULT:${id}:([^\\r\\n]+)`),
+    )?.[1];
+    expect(line).toBeDefined();
+    const result = JSON.parse(line!) as {
+      ok: boolean;
+      data?: { child?: string };
+    };
+    expect(result.ok).toBe(true);
+    return result;
   };
   const openBoard = async () => {
     await page.getByRole("button", { name: "New tab", exact: true }).click();
     await page.locator('[data-iori-action="workspace-open-board"]').click();
   };
-  return { run, openBoard };
+  return { run, openBoard, parentId };
 }
 
 test(
-  "全幅1列のBoardでヘッダーと履歴を縦にまとめてスクロールでき、履歴は最初から開いて表示される",
+  "PCのBoardはPlanを左、Agentsを右に並べ、Activityを折りたたんでおく",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
-    const { board, firstPendingTask, firstAgent, lastPendingTask } =
+    await page.setViewportSize({ width: 1280, height: 840 });
+    const { board, firstWorkingTask, firstAgent, lastWorkingTask } =
       await openReleaseBoard(page, app, { agents: packages.length });
     await expect(board.getByRole("tab")).toHaveCount(0);
-    await expect(board.getByRole("heading", { name: "Agents" })).toHaveCount(0);
-    await expect(board.locator("[data-iori-board-side]")).toHaveCount(0);
-    const activity = board.locator("[data-iori-board-activity]");
-    await expect(activity).toContainText("Activity");
+    const plan = board.locator("[data-iori-board-plan]");
+    const agents = board.locator("[data-iori-board-agents]");
     await expect(
-      activity.locator("[data-iori-board-activity-date]"),
-    ).toHaveCount(1);
-    // When children are waiting on a concurrency limit, the inline roles bar is shown.
+      plan.getByRole("heading", { name: "Plan", exact: true }),
+    ).toBeVisible();
     await expect(
-      board.locator('[data-iori-board-roles="inline"]'),
-    ).toContainText("Worker");
+      agents.getByRole("heading", { name: /^Agents/ }),
+    ).toBeVisible();
+    expect((await plan.boundingBox())!.x).toBeLessThan(
+      (await agents.boundingBox())!.x,
+    );
+
+    const orderedTasks = board.locator("[data-iori-plan-task]");
+    await expect(orderedTasks).toContainText(
+      packages.map((number) => `Task ${number}`),
+    );
+    await expect(orderedTasks.first()).toContainText("Verify package 1");
+    await expect(orderedTasks.nth(1)).toContainText("Verify package 2");
+    await expect(orderedTasks.last()).toContainText("Verify package 16");
+
+    const agentEntries = board.locator(
+      "[data-iori-board-agents] [data-iori-board-orchestrator], [data-iori-board-agents] [data-iori-board-agent]",
+    );
+    await expect(agentEntries.first()).toContainText("Orchestrator");
+    await expect(agentEntries.nth(1)).toContainText("Review build 1");
     // Plan task headings do not duplicate the elapsed time shown on agent rows.
     await expect(
       board.locator("[data-iori-plan-task] > div:first-child time"),
     ).toHaveCount(0);
-    const currentGoal = board
-      .locator("header")
-      .getByText(goal, { exact: true });
-    const progress = board.getByRole("progressbar", { name: "Plan" });
-    await expect(currentGoal).toBeInViewport({ ratio: 1 });
-    // Short goal with blank lines renders in full with no Show all toggle.
-    await expect(
-      board.locator("header").getByRole("button", {
-        name: "Show all",
-        exact: true,
-      }),
-    ).toHaveCount(0);
-    await expect(progress).toBeInViewport({ ratio: 1 });
-    await expect(firstPendingTask).toBeInViewport({ ratio: 1 });
-    // Sticky header is absent at the top of the Board.
-    await expect(board.locator("[data-iori-board-sticky-header]")).toHaveCount(
-      0,
-    );
-    await firstPendingTask.hover();
-    await page.mouse.wheel(0, 600);
-    await expect(board).toHaveJSProperty("scrollTop", 600);
-    // Sticky header appears after scrolling past <header> with zero layout shift
-    // (the <header> remains offset by exactly the scroll distance of 600px).
-    await expect(
-      board.locator("[data-iori-board-sticky-header]"),
-    ).toBeVisible();
-    const boardBox = (await board.boundingBox())!;
-    const headerBox = (await board.locator("header").boundingBox())!;
-    expect(Math.round(boardBox.y - headerBox.y)).toBe(600);
-    await page.mouse.wheel(0, 1400);
-    await lastPendingTask.scrollIntoViewIfNeeded();
-    await expect(lastPendingTask).toBeInViewport({ ratio: 1 });
-    await firstAgent.scrollIntoViewIfNeeded();
-    await expect(firstAgent).toBeInViewport({ ratio: 1 });
-    await activity.scrollIntoViewIfNeeded();
+    await expect(firstWorkingTask).toBeVisible();
+    await expect(lastWorkingTask).toBeVisible();
+
+    const activityToggle = board.locator('[data-iori-action="board-activity"]');
+    await expect(activityToggle).toBeVisible();
+    await expect(activityToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(board.locator("[data-iori-board-activity]")).toHaveCount(0);
+    await activityToggle.click();
+    const activity = board.locator("[data-iori-board-activity]");
     await expect(activity).toBeVisible();
+    await expect(
+      activity.locator("[data-iori-board-activity-date]"),
+    ).toHaveCount(1);
+
+    const linkedTask = board.locator('[data-iori-plan-task="1"]');
+    await firstAgent.hover();
+    await expect(linkedTask).toHaveClass(/bg-accent\/55/);
+    await linkedTask.hover();
+    await expect(firstAgent).toHaveClass(/bg-accent\/55/);
   },
 );
 
 test(
-  "Boardで15行超の目標を展開・折りたたみでき、追従ヘッダーのPopoverと履歴全文を確認して子の会話を開ける",
+  "長い目標を2行で折りたたみ、PC追従ヘッダーのPopoverとActivity全文を確認できる",
   { tag: ["@desktop", "@web-only"] },
   async ({ page, registeredApp: app }) => {
-    await page.setViewportSize({ width: 1280, height: 720 });
-    const { board, firstAgent, firstPendingTask, lastPendingTask } =
+    await page.setViewportSize({ width: 1280, height: 540 });
+    const { board, firstAgent, firstWorkingTask, lastWorkingTask } =
       await openReleaseBoard(page, app, {
         longGoal: true,
       });
-    await expect(firstPendingTask).toBeInViewport({ ratio: 1 });
+    await expect(firstWorkingTask).toBeInViewport({ ratio: 1 });
     const currentGoal = board
       .locator("header")
       .getByText(updatedGoal, { exact: true });
-    const collapsedBox = (await currentGoal.boundingBox())!;
     const showAll = board.locator("header").getByRole("button", {
       name: "Show all",
       exact: true,
@@ -220,36 +226,31 @@ test(
       exact: true,
     });
     await expect(showLess).toBeVisible();
-    const expandedBox = (await currentGoal.boundingBox())!;
-    expect(expandedBox.height).toBeGreaterThan(collapsedBox.height);
     await captureBoardScreenshot(page, "board-pc-1280-long-goal-expanded.png");
-    await showLess.scrollIntoViewIfNeeded();
     await showLess.click();
     await expect(showAll).toBeVisible();
-    // Duplicate previous-goal collapsible is removed from the header.
     await expect(
       board.getByRole("button", { name: /Goal updated after your request/ }),
     ).toHaveCount(0);
     await expect(board.getByText(`Previous goal · ${goal}`)).toHaveCount(0);
-    await expect(
-      board.locator("header").getByText(updatedGoal, { exact: true }),
-    ).toHaveJSProperty("innerText", updatedGoal);
-    await expect(firstPendingTask).toBeInViewport({ ratio: 1 });
+    await expect(currentGoal).toHaveJSProperty("innerText", updatedGoal);
 
-    // Activity is ordered oldest-first and renders goal bodies in full without Show all.
+    const activityToggle = board.locator('[data-iori-action="board-activity"]');
+    await expect(activityToggle).toHaveAttribute("aria-expanded", "false");
+    await activityToggle.click();
+    const activity = board.locator("[data-iori-board-activity]");
+    await expect(activity).toBeVisible();
     const goalActivity = board.locator(
       '[data-iori-board-activity-item="goal"]',
     );
     await expect(goalActivity).toHaveCount(2);
     const initialGoalEntry = goalActivity.nth(0);
     const latestGoalEntry = goalActivity.nth(1);
-    await initialGoalEntry.scrollIntoViewIfNeeded();
     await expect(initialGoalEntry).toContainText("Goal set");
     await expect(initialGoalEntry).toContainText("Review the release packages");
     await expect(
       initialGoalEntry.getByRole("button", { name: "Show all", exact: true }),
     ).toHaveCount(0);
-    await latestGoalEntry.scrollIntoViewIfNeeded();
     await expect(latestGoalEntry).toContainText("Goal updated");
     const latestGoalText = latestGoalEntry.locator("p");
     await expect(latestGoalText).toBeVisible();
@@ -260,8 +261,6 @@ test(
       latestGoalEntry.getByRole("button", { name: "Show all", exact: true }),
     ).toHaveCount(0);
 
-    // Sticky header appears after scrolling past the header and opens full goal in a Popover
-    // while keeping scroll position intact.
     const stickyHeader = board.locator("[data-iori-board-sticky-header]");
     await expect(stickyHeader).toBeVisible();
     const entryBoxBefore = (await latestGoalEntry.boundingBox())!;
@@ -281,12 +280,10 @@ test(
     await page.keyboard.press("Escape");
     await expect(popover).toBeHidden();
 
-    await page.setViewportSize({ width: 960, height: 720 });
-    await expect(board.getByRole("tab")).toHaveCount(0);
-    await lastPendingTask.scrollIntoViewIfNeeded();
-    await expect(lastPendingTask).toBeInViewport({ ratio: 1 });
+    await lastWorkingTask.scrollIntoViewIfNeeded();
+    await expect(lastWorkingTask).toBeInViewport({ ratio: 1 });
     await expect(board).not.toHaveJSProperty("scrollTop", 0);
-    await expect(firstPendingTask).not.toBeInViewport();
+    await expect(firstWorkingTask).not.toBeInViewport();
     await firstAgent.scrollIntoViewIfNeeded();
     await firstAgent
       .getByRole("button", { name: "Open Worker’s Terminal", exact: true })
@@ -301,45 +298,93 @@ test(
 );
 
 test(
-  "高さが限られる1列のBoardでは目標の段落がすべて見え、計画と担当をまとめてスクロールできる",
+  "低い画面ではPlanとAgentsを含むBoard全体を縦にスクロールできる",
   { tag: ["@desktop", "@web-only"] },
   async ({ page, registeredApp: app }) => {
     await page.setViewportSize({ width: 1440, height: 540 });
-    const { board, firstPendingTask } = await openReleaseBoard(page, app);
+    const { board, firstWorkingTask, lastWorkingTask } = await openReleaseBoard(
+      page,
+      app,
+      { agents: packages.length },
+    );
+    await expect(
+      board.locator("[data-iori-board-plan]").getByRole("heading", {
+        name: "Plan",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      board.locator("[data-iori-board-agents]").getByRole("heading", {
+        name: /^Agents/,
+      }),
+    ).toBeVisible();
     const currentGoal = board
       .locator("header")
       .getByText(goal, { exact: true });
     await expect(currentGoal).toBeInViewport({ ratio: 1 });
     await expect(currentGoal).toHaveJSProperty("innerText", goal);
-    await expect(firstPendingTask).toBeInViewport({ ratio: 1 });
-    await firstPendingTask.hover();
-    await page.mouse.wheel(0, 2000);
+    await expect(firstWorkingTask).toBeInViewport({ ratio: 1 });
+    await lastWorkingTask.hover();
+    await page.mouse.wheel(0, 1800);
     await expect(board).not.toHaveJSProperty("scrollTop", 0);
     await expect(currentGoal).not.toBeInViewport();
-    await expect(firstPendingTask).not.toBeInViewport();
+    await expect(firstWorkingTask).not.toBeInViewport();
+    await expect(
+      board.locator("[data-iori-board-sticky-header]"),
+    ).toBeVisible();
   },
 );
 
 test(
-  "スマホの1列Boardは計画と担当をまとめてスクロールでき、横向きの低い画面でも担当の履歴とTerminalを開ける",
+  "スマホのBoardはAgentsをPlanの上に置き、完了タスクを折りたたんでTask Nから開ける",
   { tag: ["@phone", "@web-only"] },
   async ({ page, registeredApp: app }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    const { board, firstAgent, lastAgent, lastPendingTask } =
+    const { board, firstAgent, lastAgent, lastWorkingTask } =
       await openReleaseBoard(page, app, {
         mobile: true,
         longGoal: true,
         agents: packages.length,
       });
     await expect(board.getByRole("tab")).toHaveCount(0);
-    await lastPendingTask.scrollIntoViewIfNeeded();
-    await expect(lastPendingTask).toBeInViewport({ ratio: 1 });
+    const planBounds = (await board
+      .locator("[data-iori-board-plan]")
+      .boundingBox())!;
+    const agentsBounds = (await board
+      .locator("[data-iori-board-agents]")
+      .boundingBox())!;
+    expect(agentsBounds.y).toBeLessThan(planBounds.y);
+    await lastWorkingTask.scrollIntoViewIfNeeded();
+    await expect(lastWorkingTask).toBeInViewport({ ratio: 1 });
     await expect(board).not.toHaveJSProperty("scrollTop", 0);
     // Sticky header stays hidden on mobile even after scrolling past <header>.
     await expect(board.locator("[data-iori-board-sticky-header]")).toBeHidden();
+
+    const finished = board.locator(
+      '[data-iori-action="board-completed-tasks"]',
+    );
+    await expect(finished).toContainText("1 Finished");
+    await expect(finished).toHaveAttribute("aria-expanded", "false");
+    await expect(board.locator('[data-iori-plan-task="1"]')).toHaveCount(0);
+    const firstTaskJump = firstAgent.locator(
+      '[data-iori-action="board-agent-jump-task"]',
+    );
+    await expect(firstTaskJump).toHaveAttribute(
+      "data-iori-target-plan-task",
+      "1",
+    );
+    await firstTaskJump.tap();
+    await expect(finished).toHaveAttribute("aria-expanded", "true");
+    const finishedTask = board.locator('[data-iori-plan-task="1"]');
+    await expect(finishedTask).toBeInViewport();
+    await finished.tap();
+    await expect(finishedTask).toHaveCount(0);
+    await finished.tap();
+    await expect(finishedTask).toBeVisible();
+
     await lastAgent.scrollIntoViewIfNeeded();
     await expect(lastAgent).toBeInViewport({ ratio: 1 });
-    await lastAgent.getByTitle("Task history").tap();
+    await lastAgent.getByTitle("Task history").first().tap();
     const history = taskHistory(page);
     await expect(history).toBeVisible();
     await history.getByRole("button", { name: "Close", exact: true }).tap();
@@ -395,15 +440,17 @@ test(
 );
 
 test(
-  "Boardは計画順に全タスクと取り消しを展開表示し、全幅共通1列で稼働枠を上部・履歴を下部に常時展開する",
+  "Planは状態順の中で追加・差し込み・move後の計画順を保ち、Agentsからは対応するタスクだけを強調する",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
+    await page.setViewportSize({ width: 1280, height: 840 });
     const { run, openBoard } = await openBoardTeam(
       page,
       app,
       "Board plan team",
     );
     const commands: [string, string[]][] = [
+      ["set-goal", ["plan", "goal", "--body", goal]],
       ["add-follow-up", ["plan", "add", "--title", "Review the result"]],
       [
         "add-verification",
@@ -425,12 +472,71 @@ test(
         ],
       ],
       ["add-cancelled", ["plan", "add", "--title", "Drop the old approach"]],
-      ["finish-verification", ["plan", "update", "2", "--state", "done"]],
       [
-        "start-implementation",
-        ["plan", "update", "3", "--state", "in_progress"],
+        "add-after",
+        ["plan", "add", "--title", "Inserted verification", "--after", "4"],
       ],
+      ["move-implementation", ["plan", "move", "3", "--first"]],
+      ["finish-notes", ["plan", "update", "4", "--state", "done"]],
+      ["start-follow-up", ["plan", "update", "1", "--state", "in_progress"]],
+      ["start-inserted", ["plan", "update", "6", "--state", "in_progress"]],
+      ["start-early", ["plan", "update", "3", "--state", "in_progress"]],
+      ["return-to-pending", ["plan", "update", "3", "--state", "pending"]],
       ["cancel-old", ["plan", "cancel", "5", "--reason", "Superseded"]],
+      [
+        "delegate-inserted",
+        [
+          "delegate",
+          "--role",
+          "Worker",
+          "--difficulty",
+          "medium",
+          "--title",
+          "Inserted verification",
+          "--worktree",
+          "parent",
+          "--plan",
+          "6",
+          "--body",
+          "Check the inserted task.",
+        ],
+      ],
+      [
+        "delegate-second-check",
+        [
+          "delegate",
+          "--role",
+          "Worker",
+          "--difficulty",
+          "medium",
+          "--title",
+          "Second check",
+          "--worktree",
+          "parent",
+          "--plan",
+          "6",
+          "--body",
+          "Check the inserted task again.",
+        ],
+      ],
+      [
+        "delegate-follow-up",
+        [
+          "delegate",
+          "--role",
+          "Worker",
+          "--difficulty",
+          "medium",
+          "--title",
+          "Active follow-up",
+          "--worktree",
+          "parent",
+          "--plan",
+          "1",
+          "--body",
+          "Check the follow-up.",
+        ],
+      ],
       [
         "delegate-other",
         [
@@ -456,61 +562,87 @@ test(
     await expect(tasks).toHaveCount(5);
     await expect(tasks).toContainText([
       "Task 4",
+      "Task 6",
       "Task 1",
-      "Task 2",
       "Task 3",
-      "Task 5",
+      "Task 2",
     ]);
     await expect(tasks).toContainText([
       "Write the release notes",
+      "Inserted verification",
       "Review the result",
-      "Check the requirements",
       "Implement the change",
-      "Drop the old approach · Superseded",
+      "Check the requirements",
     ]);
-    await expect(
-      board.getByRole("heading", { name: "Other 1", exact: true }),
-    ).toBeVisible();
-    await expect(board.locator("[data-iori-board-agent]")).toContainText([
+    const headings = board.locator("[data-iori-board-main] > section h2");
+    await expect(headings).toContainText(["Plan", "Agents"]);
+
+    const cancelled = board.locator('[data-iori-action="board-cancelled"]');
+    await expect(cancelled).toContainText("1 Cancelled");
+    await expect(cancelled).toHaveAttribute("aria-expanded", "false");
+    await expect(board.locator('[data-iori-plan-task="5"]')).toHaveCount(0);
+    await cancelled.click();
+    await expect(board.locator('[data-iori-plan-task="5"]')).toContainText(
+      "Drop the old approach · Superseded",
+    );
+
+    const agentEntries = board.locator(
+      "[data-iori-board-agents] [data-iori-board-orchestrator], [data-iori-board-agents] [data-iori-board-agent]",
+    );
+    await expect(agentEntries).toContainText([
+      "Orchestrator",
+      "Inserted verification",
+      "Second check",
+      "Active follow-up",
       "Unplanned task",
     ]);
-
-    // Single column on all widths: roles bar is hidden when no role has a limit or waiting child,
-    // and activity is always expanded below in oldest-first order.
-    await expect(board.locator("[data-iori-board-side]")).toHaveCount(0);
-    await expect(board.locator('[data-iori-board-roles="inline"]')).toHaveCount(
-      0,
+    const secondAgent = board
+      .locator("[data-iori-board-agent]")
+      .filter({ hasText: "Second check" });
+    // The second row also shows the title of its Plan task.
+    const insertedAgent = board
+      .locator("[data-iori-board-agent]")
+      .filter({ hasText: "Inserted verification" })
+      .filter({ hasNotText: "Second check" });
+    const highlighted = /bg-accent\/55/;
+    const insertedTask = board.locator('[data-iori-plan-task="6"]');
+    await insertedAgent.hover();
+    await expect(insertedTask).toHaveClass(highlighted);
+    await expect(secondAgent).not.toHaveClass(highlighted);
+    await insertedTask.hover();
+    await expect(insertedAgent).toHaveClass(highlighted);
+    await expect(secondAgent).toHaveClass(highlighted);
+    const jump = insertedAgent.locator(
+      '[data-iori-action="board-agent-jump-task"]',
     );
+    await expect(jump).toHaveAttribute("data-iori-target-plan-task", "6");
+    await jump.click();
+    await expect(insertedTask).toHaveClass(highlighted);
+
+    const activityToggle = board.locator('[data-iori-action="board-activity"]');
+    await expect(activityToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(board.locator("[data-iori-board-activity]")).toHaveCount(0);
+    await activityToggle.click();
     const activity = board.locator("[data-iori-board-activity]");
     await expect(activity).toBeVisible();
     await expect(
-      board.locator('[data-iori-action="board-activity"]'),
-    ).toHaveCount(0);
-    await expect(
       activity.getByText("Your request", { exact: true }),
     ).toBeVisible();
-    await expect(activity).toContainText("Write the release notes");
+    await expect(activity).toContainText("Inserted verification");
     await expect(activity).toContainText("Check the requirements");
     await expect(activity).toContainText("Started");
+    await expect(activity).toContainText("Not started");
     await expect(activity).toContainText("Done");
     await expect(activity).toContainText("Cancelled");
     await expect(activity).not.toContainText("Started when delegated");
     const activityItems = activity.locator("[data-iori-board-activity-item]");
-    await expect(activityItems.first()).toContainText("Review the result");
+    await expect(activityItems.first()).toContainText("Goal set");
     await expect(activityItems.last()).toContainText("Superseded");
-
-    // Narrow screen keeps the exact same single-column structure.
-    await page.setViewportSize({ width: 820, height: 720 });
-    await expect(board.locator('[data-iori-board-roles="inline"]')).toHaveCount(
-      0,
-    );
-    await expect(activity).toBeVisible();
-    await expect(activity).toContainText("Write the release notes");
   },
 );
 
 test(
-  "取り消したタスクは計画位置にそのまま表示され、担当行から履歴と停止を操作できる",
+  "キャンセルしたタスクは折りたたまれ、Task Nから開いて担当の履歴と停止を操作できる",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     const { run, openBoard } = await openBoardTeam(
@@ -543,21 +675,27 @@ test(
     ]);
     await openBoard();
     const board = page.locator('[data-iori-view="board"]');
-    await expect(board.locator("[data-iori-plan-task]")).toContainText(
-      "Task 1",
-    );
-    await expect(board.locator("[data-iori-plan-task]")).toContainText(
-      "Cancelled work · No longer needed",
-    );
+    const cancelled = board.locator('[data-iori-action="board-cancelled"]');
+    await expect(cancelled).toContainText("1 Cancelled");
+    await expect(cancelled).toHaveAttribute("aria-expanded", "false");
+    await expect(board.locator('[data-iori-plan-task="1"]')).toHaveCount(0);
     const row = board.locator("[data-iori-board-agent]");
     await expect(row).toHaveCount(1);
     await expect(row).toContainText("Cancelled work");
     await expect(row).toContainText("Running");
-    await row.getByTitle("Task history").click();
+    await row.getByTitle("Task history").first().click();
     const history = taskHistory(page);
     await expect(history).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(history).toBeHidden();
+    const jump = row.locator('[data-iori-action="board-agent-jump-task"]');
+    await expect(jump).toHaveAttribute("data-iori-target-plan-task", "1");
+    await jump.click();
+    const cancelledTask = board.locator('[data-iori-plan-task="1"]');
+    await expect(cancelled).toHaveAttribute("aria-expanded", "true");
+    await expect(cancelledTask).toContainText(
+      "Cancelled work · No longer needed",
+    );
     await row
       .getByRole("button", { name: "Child actions Cancelled work" })
       .click();
@@ -567,24 +705,108 @@ test(
 );
 
 test(
-  "完了タスクも折りたたまれず計画順に展開表示される",
+  "完了したTaskの担当は失敗も含めてAgents下部の折りたたみに移り、Task Nと履歴を開ける",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
-    const { run, openBoard } = await openBoardTeam(
+    const { run, openBoard, parentId } = await openBoardTeam(
       page,
       app,
       "Board finished team",
     );
+    const delegate = async (
+      title: string,
+      { plan = [] as string[], worktree = "parent" } = {},
+    ) => {
+      const { data } = await run(title.replaceAll(" ", "-"), [
+        "delegate",
+        "--role",
+        "Worker",
+        "--difficulty",
+        "medium",
+        "--title",
+        title,
+        "--worktree",
+        worktree,
+        ...plan,
+        "--body",
+        "Work on this task.",
+      ]);
+      expect(data?.child).toBeDefined();
+      return data!.child!;
+    };
     await run("add-task", ["plan", "add", "--title", "Finish the release"]);
-    await run("finish-task", ["plan", "update", "1", "--state", "done"]);
+    const checkpoint = "Signing the packages";
+    await run("start-task", [
+      "plan",
+      "update",
+      "1",
+      "--state",
+      "in_progress",
+      "--checkpoint",
+      checkpoint,
+    ]);
+    const accepted = await delegate("Sign packages", {
+      plan: ["--plan", "1"],
+    });
+    // The worktree does not exist, so this child fails to start.
+    await delegate("Upload packages", {
+      plan: ["--plan", "1"],
+      worktree: "missing",
+    });
+    const unplanned = await delegate("Check notes");
+    await run("finish-child", [
+      "finish",
+      accepted,
+      "--decision",
+      "accept",
+      "--reason",
+      "Verified",
+      "--worktree",
+      "keep",
+    ]);
     await openBoard();
+
     const board = page.locator('[data-iori-view="board"]');
     const task = board.locator('[data-iori-plan-task="1"]');
-    await expect(task).toBeVisible();
-    await expect(task).toContainText("Task 1");
+    const agents = board.locator(
+      "[data-iori-board-agents] [data-iori-board-agent]",
+    );
+    const agent = (title: string) =>
+      agents.filter({ has: page.getByText(title, { exact: true }) });
+    const jump = (title: string) =>
+      agent(title).locator('[data-iori-action="board-agent-jump-task"]');
+    const finished = board.locator('[data-iori-action="board-finished"]');
+    await expect(task.getByText(checkpoint, { exact: true })).toBeVisible();
+    await expect(finished).toHaveText("1 Finished");
+    await expect(finished).toHaveAttribute("aria-expanded", "false");
+    await expect(agents).toHaveCount(2);
+    await expect(agent("Upload packages")).toContainText("Failed");
+
+    // Stopping a child after the plan change makes the Board reload right away.
+    for (const [id, command] of [
+      ["finish-task", ["plan", "update", "1", "--state", "done"]],
+      ["stop-child", ["stop", unplanned]],
+    ])
+      await app.input(parentId, JSON.stringify({ id, command }) + "\r");
+    await expect(finished).toHaveText("1 Finished · 1 Stopped · 1 Failed");
+    await expect(agents).toHaveCount(0);
+    await expect(task).toContainText("Finish the release");
+    await expect(task.getByText(checkpoint, { exact: true })).toHaveCount(0);
+
+    await finished.click();
+    await expect(agents).toHaveCount(3);
+    for (const title of ["Sign packages", "Upload packages"])
+      await expect(jump(title)).toHaveText("Task 1");
+    await expect(jump("Check notes")).toHaveCount(0);
+    await jump("Upload packages").click();
+    await expect(task).toHaveClass(/bg-accent\/55/);
+    await agent("Sign packages").getByTitle("Task history").first().click();
     await expect(
-      task.getByText("Finish the release", { exact: true }),
-    ).toBeVisible();
+      taskHistory(page)
+        .getByRole("navigation", { name: "Message list" })
+        .getByRole("button")
+        .last(),
+    ).toContainText("Accepted");
   },
 );
 
@@ -612,14 +834,13 @@ test(
     const shortTitle = board
       .locator("[data-iori-plan-task]")
       .filter({ hasText: "Short task" })
-      .locator("span")
-      .filter({ hasText: "Short task" });
-    const longTitle = board
+      .getByText("Short task", { exact: true });
+    const badge = board
       .locator("[data-iori-plan-task]")
       .filter({ hasText: longAddedTitle })
-      .locator("span")
-      .filter({ hasText: longAddedTitle });
-    const badge = longTitle.getByText("Added", { exact: true });
+      .getByText("Added", { exact: true });
+    const longTitle = badge.locator("xpath=../..");
+    await expect(longTitle).toContainText(longAddedTitle);
     await expect(badge).toBeVisible();
     const shortBox = (await shortTitle.boundingBox())!;
     const longBox = (await longTitle.boundingBox())!;

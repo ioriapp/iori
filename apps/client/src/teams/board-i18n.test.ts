@@ -18,7 +18,6 @@ test("describePlanActivity maps every PlanActivity kind and state to event wordi
   assert.deepEqual(
     describePlanActivity({ ...base, kind: "goal", text: "Initial goal" }, ja),
     {
-      icon: "goal",
       label: "目標を設定",
       body: "Initial goal",
       isGoal: true,
@@ -36,7 +35,6 @@ test("describePlanActivity maps every PlanActivity kind and state to event wordi
       en,
     ),
     {
-      icon: "goal",
       label: "Goal updated",
       body: "Updated goal",
       isGoal: true,
@@ -48,7 +46,6 @@ test("describePlanActivity maps every PlanActivity kind and state to event wordi
       ja,
     ),
     {
-      icon: "add",
       subject: "Task 1",
       label: "追加",
       body: "Write release notes",
@@ -61,7 +58,6 @@ test("describePlanActivity maps every PlanActivity kind and state to event wordi
       ja,
     ),
     {
-      icon: "cancel",
       subject: "Task 2",
       label: "キャンセル",
       body: "Superseded",
@@ -81,7 +77,6 @@ test("describePlanActivity maps every PlanActivity kind and state to event wordi
       ja,
     ),
     {
-      icon: "done",
       subject: "Task 1",
       label: "完了",
       body: "Write release notes · All sections verified",
@@ -100,7 +95,6 @@ test("describePlanActivity maps every PlanActivity kind and state to event wordi
       en,
     ),
     {
-      icon: "cancel",
       subject: "Task 2",
       label: "Cancelled",
       body: "No longer needed",
@@ -120,7 +114,6 @@ test("describePlanActivity maps every PlanActivity kind and state to event wordi
       ja,
     ),
     {
-      icon: "progress",
       subject: "Task 3",
       label: "進捗を更新",
       body: "Implement change · Halfway done",
@@ -140,7 +133,6 @@ test("describePlanActivity maps every PlanActivity kind and state to event wordi
       ja,
     ),
     {
-      icon: "started",
       subject: "Task 3",
       label: "開始",
       body: "Implement change",
@@ -159,9 +151,8 @@ test("describePlanActivity maps every PlanActivity kind and state to event wordi
       ja,
     ),
     {
-      icon: "reset",
       subject: "Task 3",
-      label: "未着手に戻す",
+      label: "未開始",
       body: "Implement change",
       isGoal: false,
     },
@@ -179,9 +170,8 @@ test("describePlanActivity maps every PlanActivity kind and state to event wordi
       ja,
     ),
     {
-      icon: "reset",
       subject: "Task 3",
-      label: "未着手に戻す",
+      label: "未開始",
       body: "Implement change · Paused for review",
       isGoal: false,
     },
@@ -197,7 +187,6 @@ test("describePlanActivity maps every PlanActivity kind and state to event wordi
       ja,
     ),
     {
-      icon: "updated",
       subject: "Task 4",
       label: "更新",
       body: "Legacy note",

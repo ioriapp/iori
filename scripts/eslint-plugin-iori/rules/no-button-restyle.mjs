@@ -71,16 +71,45 @@ function largeHeight(token) {
   return size.startsWith("touch") || Number(size) >= 10;
 }
 
-function visibleButton(element) {
-  if (element.name.name !== "Button") return false;
-  const variant = element.attributes.find(
-    (attr) => attr.name?.name === "variant",
-  );
+function attribute(element, name) {
+  return element.attributes.find((attr) => attr.name?.name === name);
+}
+
+// Ignore interaction-only and descendant styles; they do not draw the button's
+// resting frame. Single-edge borders are list separators, not frames.
+function drawsFrame(token) {
+  if (typeof token !== "string" || /\[&|\*:/.test(token)) return false;
+  if (/(?:^|:)(?:hover|focus|focus-visible|active|before|after):/.test(token))
+    return false;
+  const utility = token.split(":").at(-1).replace(/^!|!$/g, "");
+  if (/^bg-(?:sidebar-)?primary(?:\/\d+)?$/.test(utility)) return true;
   return (
-    !variant ||
-    classParts(variant.value).some((value) =>
+    /^border(?:-|$)/.test(utility) &&
+    !/^border-(?:transparent|0|none|[trblxyse](?:-.+)?)$/.test(utility)
+  );
+}
+
+function fixedHeightControl(element, parts) {
+  const name = element.name.name;
+  if (name === "ToggleGroupItem" || name === "Toggle") return true;
+  if (name !== "Button") return false;
+  const variant = attribute(element, "variant");
+  if (!variant) return true;
+  const variants = classParts(variant.value);
+  if (
+    variants.some((value) =>
       ["default", "outline", "secondary", "destructive"].includes(value),
     )
+  )
+    return true;
+  if (!variants.includes("ghost")) return false;
+  return (
+    parts.some(drawsFrame) ||
+    (Boolean(attribute(element, "aria-pressed")) &&
+      classParts(attribute(element, "size")?.value).some((value) =>
+        ["xs", "icon-xs"].includes(value),
+      ) &&
+      !parts.includes("cursor-grab"))
   );
 }
 
@@ -116,7 +145,7 @@ export default {
           ) {
             context.report({ node, messageId: "descendant", data: { token } });
           } else if (
-            visibleButton(element) &&
+            fixedHeightControl(element, parts) &&
             !token.includes("[&") &&
             !token.includes("*:")
           ) {

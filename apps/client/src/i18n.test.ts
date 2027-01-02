@@ -96,7 +96,7 @@ test("Boardの出来事ベース履歴の翻訳キーが日英で揃い、旧キ
     ["board.activity.started", "開始", "Started"],
     ["board.activity.progressUpdated", "進捗を更新", "Progress updated"],
     ["board.activity.updated", "更新", "Updated"],
-    ["board.activity.reset", "未着手に戻す", "Moved to waiting"],
+    ["board.activity.reset", "未開始", "Not started"],
     ["board.activity.goalSet", "目標を設定", "Goal set"],
     ["board.activity.goalUpdated", "目標を変更", "Goal updated"],
   ];

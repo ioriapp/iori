@@ -42,7 +42,7 @@ export function ChangeAmount({
         kind="inline"
         onClick={onClick}
         className={cn(
-          "inline-flex items-center gap-1 px-1 -mx-1 font-mono tabular-nums transition-colors hover:bg-accent",
+          "inline-flex shrink-0 items-center gap-1 px-1 -mx-1 whitespace-nowrap font-mono tabular-nums transition-colors hover:bg-accent",
           className,
         )}
       >
@@ -54,7 +54,7 @@ export function ChangeAmount({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 font-mono tabular-nums",
+        "inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono tabular-nums",
         className,
       )}
     >

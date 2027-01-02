@@ -19,6 +19,9 @@
 - 親・子・単独のCLIの題名と補助行には `workConversationTitle` と `workConversationDetail`、経過時間には `workElapsed`、会話の右端の「…」には `workRowMenu` を使う。
 - worktree・フォルダー・会話・Terminalの「…」はすべて `icon-xs` に揃える。親の直下のBoardは `ItemButton` の `row` と `workSingleLine` で1行にする。
 - `Button` の標準サイズは `default`（28px）。操作が密集する行では `xs`（24px）を使う。アイコンのみの場合はそれぞれ `icon`、`icon-xs` を使う。
+- `ToggleGroup` / `Toggle` の見える高さは `default`=28px、`sm`=24px とし、`ToggleGroupItem` 自体に `min-h-touch` 等を付けて枠を40pxに膨らませない。親要素に `.button-target-group` を付けて透明余白（`::after`）でタップ領域を確保する。
+- コンパクトな下線タブ（`TabsList variant="line" size="sm"` と `.button-target-group`）は、サイドバーの「ワークスペース / 最近」のように検索枠の直下で枠線の重なりを避けるビュー切替に使い、見える高さ24pxのまま透明余白でタップ領域を確保する。直隣の絞り込みトグル（「作業中のみ」）には枠なしの `Button variant="ghost" size="xs"`（`aria-pressed`）を使う。
+- `ItemButton`（`row` / `inline` / `tab`）と `Button variant="ghost"` の使い分け：一覧行全体や文中のリンク的操作には枠を持たない `ItemButton` を使い、行端やヘッダーに置く24px/28pxの枠なし単体操作ボタン・メニュートリガーには `Button variant="ghost"`（`size="xs"` / `icon-xs` / `default` / `icon`）を使う。`Button variant="ghost"` に手動で `border` を足して枠付きボタンを作ったり、`size-10` / `min-h-touch` でアイコン・小ボタンの可視枠を膨らませたりしない（ESLint `no-button-restyle` で検査）。
 - `CopyBlock` は[GeistのSnippet](https://vercel.com/geist/snippet)と[shadcn/uiのInput Group](https://ui.shadcn.com/docs/components/radix/input-group#inputgroupbutton)に合わせ、値とコピー操作を同じ行に置く。複数行では[shadcn/uiのコードブロック](https://github.com/shadcn-ui/ui/blob/main/apps/v4/components/copy-button.tsx)に合わせる。長い値は本文だけを横にスクロールし、アイコンの位置は固定する。画面に収まらない文字がある側だけ、本文の端をフェードさせる。「接続を確認」など別の操作は枠の外に置く。
 - タッチ操作では `Button` の透明な余白で[タップ領域](ui.md#画面の骨組み)を確保する。「行の高さ」に合わせる一覧行は `mobile` と `pointer-coarse` の両方で `min-h-touch`、仮想一覧の計測には `LIST_ROW_PROBE_CLASS` と `useRowHeight` を使う。ダイアログ下部は `DialogFooter` で44pxを確保する。
 - `AsyncState` の[0件表示](ui.md#内容の状態)は、画面・ペイン全体では中央揃え、設定の章や見出しの下のセクション内では左揃えにする。
