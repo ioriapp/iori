@@ -23,7 +23,10 @@ import { cn } from "cn";
 import { connection } from "../connection.ts";
 import { forgeMark } from "../forge-status.ts";
 import { useClientWindowForeground } from "../window-presence.ts";
-import { WorkspaceViewServicesContext } from "../workspace-panel.tsx";
+import {
+  WorkspaceViewServicesContext,
+  type GitOpenOptions,
+} from "../workspace-panel.tsx";
 import { AsyncState, type AsyncViewMode } from "../components/AsyncState.tsx";
 import { Button } from "../components/ui/button.tsx";
 import type { OpenTeamTerminal } from "./TaskHistory.tsx";
@@ -33,7 +36,7 @@ import {
   type BoardAttentionRequest,
 } from "./board/BoardAttention.tsx";
 import { BoardHeader, BoardStickyHeader } from "./board/BoardHeader.tsx";
-import { BoardList } from "./board/BoardList.tsx";
+import { BoardList, useKeptScroll } from "./board/BoardList.tsx";
 import {
   partitionBoardPlan,
   waitingDescription,
@@ -74,7 +77,7 @@ export function Board({
   t: (key: string) => string;
   language: string;
   onOpenTerminal: OpenTeamTerminal;
-  onOpenGit: (cwd: string) => void;
+  onOpenGit: (cwd: string, options?: GitOpenOptions) => void;
   onOpenCi?: (section: "pr" | "ci") => void;
   onStopChild?: (child: ChildSummary) => void;
   onEditTeam: (id: string, roleId?: string) => void;
@@ -115,7 +118,10 @@ export function Board({
   useLayoutEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const update = (width: number) => setIsTwoColumn(width >= 720);
+    // A hidden Board has no width; it keeps its layout until it is shown.
+    const update = (width: number) => {
+      if (width > 0) setIsTwoColumn(width >= 720);
+    };
     update(el.getBoundingClientRect().width);
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
@@ -241,6 +247,7 @@ export function Board({
     if (boardRef.current) boardRef.current.scrollTop = 0;
     setStickyVisible(false);
   }, [conversation?.id]);
+  useKeptScroll(boardRef, visible, conversation?.id);
 
   const hasConversation = Boolean(conversation);
   useEffect(() => {
@@ -329,7 +336,6 @@ export function Board({
     data?.agents.filter((agent) => agent.conversation === conversation?.id) ??
     [];
   const partitions = partitionBoardPlan(conversation?.plan, agents);
-  const hasPlan = partitions.hasPlanTasks || Boolean(conversation?.plan?.goal);
 
   const cliNames: Record<string, string> = {};
   for (const entry of data?.usage ?? []) cliNames[entry.cli] = entry.name;
@@ -437,6 +443,10 @@ export function Board({
     }
   }
 
+  // One worktree's diff shows the total only when all of it is in that worktree.
+  const changesInParentWorktree = agents.every(
+    (agent) => !agent.changes || !agent.cwd || samePath(agent.cwd, cwd),
+  );
   const uniqueChanges = [
     ...new Map(
       agents
@@ -478,12 +488,7 @@ export function Board({
   const content = (
     <>
       {failed && data !== undefined && (
-        <div
-          className={cn(
-            "w-full px-4 pt-3 @3xl:px-6",
-            !hasPlan && "mx-auto max-w-240",
-          )}
-        >
+        <div className="w-full px-4 pt-3 @3xl:px-6">
           <div
             role="alert"
             className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-failed-border bg-status-failed-bg/35 px-3.5 py-2 text-xs text-foreground"
@@ -514,13 +519,11 @@ export function Board({
             <BoardHeader
               headerRef={headerRef}
               host={host}
-              cwd={cwd}
               parents={parents}
               activeParent={activeParent}
               conversations={data.conversations}
               conversation={conversation}
               teamName={teamName}
-              hasPlan={hasPlan}
               completedTasks={partitions.completedPlanTasks}
               totalTasks={partitions.totalActivePlanTasks}
               cancelledTasks={partitions.cancelledPlanTasks}
@@ -533,7 +536,11 @@ export function Board({
                 if (id !== viewState) onViewState(id);
               }}
               onOpenConversation={onOpenTerminal}
-              onOpenGit={onOpenGit}
+              onOpenChanges={
+                changesInParentWorktree
+                  ? () => onOpenGit(cwd, { scope: "branch" })
+                  : undefined
+              }
               onOpenPr={openPr}
               onOpenCi={openCi}
               onEditTeam={(id) => onEditTeam(id)}
@@ -545,7 +552,6 @@ export function Board({
               visible={visible}
               requests={attentionRequests}
               teamId={conversation.teamId}
-              hasPlan={hasPlan}
               now={now}
               t={t}
               onOpenTerminal={onOpenTerminal}
@@ -553,15 +559,14 @@ export function Board({
             />
 
             <BoardList
-              key={conversation.id}
               host={host}
+              visible={visible}
               parentCwd={cwd}
               conversation={conversation}
               activeParent={activeParent}
               terminals={terminals}
               agents={agents}
               cliNames={cliNames}
-              hasPlan={hasPlan}
               isTwoColumn={isTwoColumn}
               now={now}
               language={language}
@@ -587,31 +592,28 @@ export function Board({
         data-iori-view="board"
         className={cn(
           "flex h-full min-h-0 flex-col overflow-auto bg-background text-foreground [scrollbar-gutter:stable]",
-          hasPlan &&
+          hasConversation &&
             "[@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden [@container(min-width:45rem)]:[@container(min-height:600px)]:[scrollbar-gutter:auto]",
         )}
       >
         {conversation && data && (
           <div className="sticky top-0 z-(--z-sticky) h-0 w-full shrink-0 overflow-visible mobile:hidden">
-            {stickyVisible && (
-              <BoardStickyHeader
-                key={conversation.id}
-                conversation={conversation}
-                activeParent={activeParent}
-                teamName={teamName}
-                hasPlan={hasPlan}
-                completedTasks={partitions.completedPlanTasks}
-                totalTasks={partitions.totalActivePlanTasks}
-                t={t}
-                onOpenConversation={onOpenTerminal}
-              />
-            )}
+            <BoardStickyHeader
+              visible={stickyVisible}
+              conversation={conversation}
+              activeParent={activeParent}
+              teamName={teamName}
+              completedTasks={partitions.completedPlanTasks}
+              totalTasks={partitions.totalActivePlanTasks}
+              t={t}
+              onOpenConversation={onOpenTerminal}
+            />
           </div>
         )}
         <div
           className={cn(
             "flex min-h-0 flex-1 flex-col [&_:is(a,button,input,select,textarea,[tabindex])]:scroll-mt-12 mobile:[&_:is(a,button,input,select,textarea,[tabindex])]:scroll-mt-0",
-            hasPlan &&
+            hasConversation &&
               "[@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden",
           )}
         >

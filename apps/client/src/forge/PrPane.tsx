@@ -277,6 +277,13 @@ function PrDetailView({
   const [section, setSection] = useState<"overview" | "files" | "comments">(
     "overview",
   );
+  const currentUrl = useRef(pr.url);
+  currentUrl.current = pr.url;
+  useLayoutEffect(() => {
+    setSection("overview");
+    setMakingReady(false);
+    setReadyFailed(undefined);
+  }, [pr.url]);
   const { Surface: IssueMarkdown, fallback: markdownFallback } = useLazySurface(
     loadIssueMarkdown,
     (section === "overview" && Boolean(pr.body.trim())) ||
@@ -321,6 +328,7 @@ function PrDetailView({
                   <Button
                     pending={makingReady}
                     onClick={async () => {
+                      const startUrl = pr.url;
                       setMakingReady(true);
                       try {
                         const response = await connection.requestHost(
@@ -328,6 +336,7 @@ function PrDetailView({
                           "forge.pr.ready",
                           { path: root, number: pr.number, url: pr.url },
                         );
+                        if (currentUrl.current !== startUrl) return;
                         if (response?.ok && response.result.ready) {
                           onReload();
                           setReadyFailed(undefined);
@@ -349,9 +358,11 @@ function PrDetailView({
                               : "unsupported",
                           );
                       } catch {
+                        if (currentUrl.current !== startUrl) return;
                         setReadyFailed("send");
                       } finally {
-                        setMakingReady(false);
+                        if (currentUrl.current === startUrl)
+                          setMakingReady(false);
                       }
                     }}
                   >
@@ -1413,7 +1424,6 @@ export function PrPane({
           onLaunchCli={onLaunchCli}
           canReady={prView.canReady}
           onReload={onReload}
-          key={shownPr.url}
           pr={shownPr}
           ciSummary={ciSummary}
           onOpenCi={onOpenCi}

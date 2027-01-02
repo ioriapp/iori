@@ -39,6 +39,8 @@ import {
   type FileHistoryRequest,
   type FileOpenRequest,
   type FileOpenTarget,
+  type GitOpenOptions,
+  type GitOpenRequest,
   type WorkspaceSearchRequest,
   type WorkspaceTab,
   type WorkspaceTarget,
@@ -110,7 +112,7 @@ export function useWorkspaceRouting({
   forwardOpenFile,
   forwardFileHistory,
   forwardOpenDiff,
-  forwardSelectWorktree,
+  forwardOpenGit,
   forwardWorkspaceSearch,
   registerFilesFlush,
 }: {
@@ -193,7 +195,11 @@ export function useWorkspaceRouting({
     worktreePath: string,
     baseBranch?: string,
   ) => void;
-  forwardSelectWorktree?: (tabId: string, path: string) => void;
+  forwardOpenGit?: (
+    tabId: string,
+    worktree: WorktreeChoice,
+    options?: Omit<GitOpenOptions, "label">,
+  ) => void;
   forwardWorkspaceSearch?: (tabId: string, folder?: string) => void;
   registerFilesFlush?: (panelId: string, flush: FilesFlush | undefined) => void;
 }) {
@@ -250,6 +256,11 @@ export function useWorkspaceRouting({
   const [fileHistoryRequest, setFileHistoryRequest] =
     useState<FileHistoryRequest>();
   const [diffOpenRequest, setDiffOpenRequest] = useState<DiffOpenRequest>();
+  const [gitOpenRequest, setGitOpenRequest] = useState<GitOpenRequest>();
+  // Worktrees opened by name, which the lists of children may not hold.
+  const [openedWorktrees, setOpenedWorktrees] = useState<
+    { scope: string; path: string; label?: string }[]
+  >([]);
   const [fileOpenRequest, setFileOpenRequest] = useState<FileOpenRequest>();
   const [workspaceSearchRequest, setWorkspaceSearchRequest] =
     useState<WorkspaceSearchRequest>();
@@ -524,15 +535,35 @@ export function useWorkspaceRouting({
 
   /** Shows a worktree of the layout in its Git View, wherever that View is. */
   const openGit = useCallback(
-    (cwd: string) => {
+    (cwd: string, options?: GitOpenOptions) => {
+      const { label, ...shown } = options ?? {};
+      const request = shown.scope || shown.commit ? shown : undefined;
+      setOpenedWorktrees((current) => [
+        ...current.filter(
+          (item) => item.scope !== scope || !samePath(item.path, cwd),
+        ),
+        { scope, path: cwd, label },
+      ]);
       const poppedOut = poppedOutGitTab();
-      if (poppedOut) forwardSelectWorktree?.(poppedOut.id, cwd);
-      else {
-        const id = addPanel("git");
-        if (id) selectReadingWorktree(id, cwd);
+      if (poppedOut) {
+        forwardOpenGit?.(
+          poppedOut.id,
+          { path: cwd, primary: false, label: label ?? basename(cwd) },
+          request,
+        );
+        return;
       }
+      const tabId = addPanel("git");
+      if (!tabId) return;
+      selectReadingWorktree(tabId, cwd);
+      if (request)
+        setGitOpenRequest((current) => ({
+          tabId,
+          ...request,
+          id: (current?.id ?? 0) + 1,
+        }));
     },
-    [addPanel, forwardSelectWorktree, poppedOutGitTab, selectReadingWorktree],
+    [addPanel, forwardOpenGit, poppedOutGitTab, scope, selectReadingWorktree],
   );
 
   useEffect(() => {
@@ -689,6 +720,28 @@ export function useWorkspaceRouting({
           : (worktree?.branch ?? child.branch ?? basename(childPath)),
       });
     }
+    for (const { path, label } of openedWorktrees.filter(
+      (item) => item.scope === scope,
+    )) {
+      const key = hostPathKey(path);
+      if (
+        choices.has(key) ||
+        children.some(
+          (child) =>
+            child.worktreeRemoved && child.cwd && samePath(child.cwd, path),
+        )
+      )
+        continue;
+      const worktree =
+        worktreesByHost[selectedTarget.host.publicKey]?.[key] ??
+        own.find((item) => samePath(item.path, path));
+      choices.set(key, {
+        path,
+        primary: false,
+        createdAt: worktree?.createdAt,
+        label: label ?? worktree?.branch ?? basename(path),
+      });
+    }
     const primary = own.find((worktree) => worktree.primary);
     if (primary)
       choices.set(hostPathKey(primary.path), {
@@ -698,7 +751,14 @@ export function useWorkspaceRouting({
         label: primary.branch ?? basename(primary.path),
       });
     return [...choices.values()];
-  }, [targetFolder, selectedTarget, childDisplay, worktreesByHost]);
+  }, [
+    targetFolder,
+    selectedTarget,
+    childDisplay,
+    worktreesByHost,
+    openedWorktrees,
+    scope,
+  ]);
 
   const agentTargets = useMemo(() => {
     if (!selectedTarget) return [];
@@ -923,6 +983,11 @@ export function useWorkspaceRouting({
         setDiffOpenRequest((current) =>
           current?.id === id ? undefined : current,
         ),
+      gitOpenRequest,
+      gitOpened: (id) =>
+        setGitOpenRequest((current) =>
+          current?.id === id ? undefined : current,
+        ),
       sendPathToTerminal,
       agentTargets,
       sendTextToTerminal:
@@ -997,6 +1062,7 @@ export function useWorkspaceRouting({
       fileOpenRequest,
       fileHistoryRequest,
       diffOpenRequest,
+      gitOpenRequest,
       forwardOpenFile,
       forwardFileHistory,
       forwardOpenDiff,

@@ -286,7 +286,7 @@ For these three formats, `file` points to user-wide settings, not project settin
 
 Use `sessionId`, `transcript`, and `toolId` in `hooks` for the payload fields holding a conversation ID, transcript path, and tool call ID. In a rule, `tool` and `response` name payload fields for a tool name and response text; `toolFinished: true` marks a tool call as finished. For failure, set `outcome: "failure"` and `failure` to a field name or an ordered array of field names; iori uses the first with a value.
 
-To pass Team instructions through a hook on a new launch, add `instruction` to `hooks` with `event` (an event listed in `rules`) and `format` (`stdout`, `additional-context`, `inject-steps`, `message`, `context`, or `additional-context-snake-case`). Add `once: true` for hooks that run on every turn.
+To pass Team instructions through a hook on a new launch, add `instruction` to `hooks` with `event` (an event listed in `rules`) and `format` (`stdout`, `additional-context`, `inject-steps`, `message`, `context`, or `additional-context-snake-case`). Add `once: true` for hooks that run on every turn. With `once: true`, include `PostCompact` or `post_compaction` in `rules` to deliver the instructions again on the next call after compaction; when using `SessionStart`, iori delivers them again if the CLI sends `SessionStart` with `source` set to `compact`.
 
 ### `plugin-file`: a plugin inside the CLI
 

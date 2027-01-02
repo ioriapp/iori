@@ -1,5 +1,5 @@
 import { ItemButton } from "../../components/ui/item-button.tsx";
-import { Fragment, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "cn";
 import { firstAcceptance } from "./comparison.ts";
 import type { ComparisonAxis } from "./ComparisonChart.tsx";
@@ -47,6 +47,15 @@ export function RecordDetail({
     trigger: HTMLButtonElement;
     openId: number;
   }>();
+  const [historyKey, setHistoryKey] = useState(selected.key);
+  const scroller = useRef<HTMLElement>(null);
+  if (historyKey !== selected.key) {
+    setHistoryKey(selected.key);
+    setHistory(undefined);
+  }
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [selected.key]);
   const recordedModelLabel = useRecordedModelLabel();
   const measured = (value: string | undefined, count: number, total: number) =>
     recordMeasurement(value, count, total, language);
@@ -71,6 +80,7 @@ export function RecordDetail({
       );
   return (
     <aside
+      ref={scroller}
       data-iori-view="record-task-list"
       className={cn(
         "min-h-0 overflow-y-auto bg-background p-4 wrap-anywhere [scrollbar-gutter:stable]",
@@ -160,7 +170,7 @@ export function RecordDetail({
               <article key={task.id} className="py-3.5">
                 <ItemButton
                   kind="row"
-                  className="group w-full flex-col gap-1.5 rounded-xs text-xs"
+                  className="w-full flex-col gap-1.5 rounded-xs text-xs [@media(hover:hover)]:hover:bg-muted/70"
                   data-iori-record-task={task.id}
                   onClick={(e) =>
                     setHistory({
@@ -176,7 +186,7 @@ export function RecordDetail({
                     </time>
                     <History className="size-3.5" aria-hidden />
                   </span>
-                  <strong className="text-sm font-medium text-foreground group-hover:underline group-hover:underline-offset-3 wrap-anywhere">
+                  <strong className="text-sm font-medium text-foreground wrap-anywhere">
                     {task.title}
                     {handoff && (
                       <Badge

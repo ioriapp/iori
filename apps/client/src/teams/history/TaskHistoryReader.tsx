@@ -173,7 +173,8 @@ type ReaderProps = {
   ref: Ref<{ closeFind: () => boolean }>;
   split: boolean;
   returnFile: RefObject<string | undefined>;
-  entry: TaskMessageEvent;
+  /** Not set while the history of the selected delegation is loading. */
+  entry?: TaskMessageEvent;
   file?: TaskAttachmentMeta;
   quote: boolean;
   openFile: (file: TaskAttachmentMeta) => void;
@@ -189,18 +190,21 @@ type ReaderProps = {
 };
 
 export function Reader(props: ReaderProps) {
-  const { file, t } = props;
-  if (!file || !isPreviewableImage(file)) return <TextReader {...props} />;
+  const { entry, file, t } = props;
+  if (!entry || !file || !isPreviewableImage(file))
+    return <TextReader {...props} />;
   if (file.contentStatus !== "available")
     return (
       <p className="p-5 text-muted-foreground">
         {t(statusKey(file.contentStatus, true))}
       </p>
     );
-  return <ImageReader {...props} file={file} />;
+  return <ImageReader {...props} entry={entry} file={file} />;
 }
 
-function ImageReader(props: ReaderProps & { file: TaskAttachmentMeta }) {
+function ImageReader(
+  props: ReaderProps & { entry: TaskMessageEvent; file: TaskAttachmentMeta },
+) {
   const { file, entry, taskId, connected, request, language, t } = props;
   const { attachmentId, name } = file;
   const { eventId } = entry;
@@ -212,6 +216,19 @@ function ImageReader(props: ReaderProps & { file: TaskAttachmentMeta }) {
     | { status: "unsupported" | "deleted" | "missing" }
   >();
   const loaded = useRef<typeof preview>(undefined);
+  const key = JSON.stringify([taskId, eventId, attachmentId]);
+  const currentKey = useRef(key);
+  // The frame stays mounted; nothing of the previous image may be rendered.
+  const [shownKey, setShownKey] = useState(key);
+  if (shownKey !== key) {
+    setShownKey(key);
+    setPreview(undefined);
+    setFailure(undefined);
+    setRetry(0);
+  }
+  useLayoutEffect(() => {
+    currentKey.current = key;
+  }, [key]);
 
   // Keep the image and its viewport for the lifetime of the attachment.
   useEffect(() => {
@@ -232,9 +249,10 @@ function ImageReader(props: ReaderProps & { file: TaskAttachmentMeta }) {
     setFailure(undefined);
     const controller = new AbortController();
     const { signal } = controller;
+    const isCurrent = () => !signal.aborted && currentKey.current === key;
     void readAttachmentImage(request, { taskId, eventId, attachmentId }, signal)
       .then((result) => {
-        if (signal.aborted) return;
+        if (!isCurrent()) return;
         if (result.status === "ok") {
           const { blob } = result;
           const url = URL.createObjectURL(blob);
@@ -251,10 +269,10 @@ function ImageReader(props: ReaderProps & { file: TaskAttachmentMeta }) {
         setPreview(loaded.current);
       })
       .catch((error) => {
-        if (!signal.aborted) setFailure(errorKey(error));
+        if (isCurrent()) setFailure(errorKey(error));
       });
     return () => controller.abort();
-  }, [request, taskId, eventId, attachmentId, name, connected, retry]);
+  }, [request, taskId, eventId, attachmentId, name, key, connected, retry]);
 
   if (preview?.status === "unsupported") return <TextReader {...props} />;
   return (
@@ -314,22 +332,23 @@ function TextReader({
       ? "Copy attachment"
       : quote
         ? "Copy quote"
-        : entry.hasQuotedSection
+        : entry?.hasQuotedSection
           ? "Copy prompt"
           : "Copy message",
   );
+  const eventId = entry?.eventId ?? "";
   const attachmentId = file?.attachmentId;
   const target = useMemo(
     () => ({
       taskId,
-      eventId: entry.eventId,
+      eventId,
       ...(attachmentId
         ? { attachmentId }
         : { section: quote ? ("quoted" as const) : ("body" as const) }),
     }),
-    [taskId, entry.eventId, attachmentId, quote],
+    [taskId, eventId, attachmentId, quote],
   );
-  const status = file?.contentStatus ?? entry.contentStatus;
+  const status = file?.contentStatus ?? entry?.contentStatus;
   const [page, setPage] = useState<TaskContentData | undefined>(() =>
     status === "available" ? pages.get(positionKey) : undefined,
   );
@@ -344,7 +363,49 @@ function TextReader({
   const load = useRef<AbortController | undefined>(undefined);
   const restore = useRef(true);
   const composing = useRef(false);
+  const area = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const [headings, setHeadings] = useState<HTMLElement[]>([]);
+  const [section, setSection] = useState(0);
+  const [find, setFind] = useState(0);
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<Range[]>([]);
+  const [index, setIndex] = useState(0);
+  const findStart = useRef(0);
+  const currentKey = useRef(positionKey);
+  // The toolbar and the scroll area stay mounted while the content changes.
+  // Resetting during render keeps the previous text out of every frame.
+  const [shownKey, setShownKey] = useState(positionKey);
+  if (shownKey !== positionKey) {
+    setShownKey(positionKey);
+    setPage(status === "available" ? pages.get(positionKey) : undefined);
+    setFailure(undefined);
+    setRetry(0);
+    setLoading(false);
+    setSearching(false);
+    setSearched("");
+    setSearchFailure(undefined);
+    setSearchRetry(0);
+    setHeadings([]);
+    setSection(0);
+    setFind(0);
+    setQuery("");
+    setHits([]);
+    setIndex(0);
+  }
+  // Runs before the other effects, so that they only see the new content.
+  useLayoutEffect(() => {
+    currentKey.current = positionKey;
+    pageRef.current = page;
+    restore.current = true;
+    composing.current = false;
+    findStart.current = 0;
+    area.current!.scrollTop = 0;
+  }, [positionKey]);
   const text = page?.text;
+  function isCurrent(signal: AbortSignal) {
+    return !signal.aborted && currentKey.current === positionKey;
+  }
   function display(result: TaskContentData) {
     if (result.status === "ok") pages.set(positionKey, result);
     else pages.delete(positionKey);
@@ -352,6 +413,7 @@ function TextReader({
     setPage(result);
   }
   useEffect(() => {
+    if (!status) return;
     const controller = new AbortController();
     load.current = controller;
     setFailure(undefined);
@@ -370,17 +432,17 @@ function TextReader({
         pageRef.current?.endLine ?? positions.get(positionKey)?.endLine,
       )
         .then((result) => {
-          if (!controller.signal.aborted) display(result);
+          if (isCurrent(controller.signal)) display(result);
         })
         .catch((error) => {
-          if (!controller.signal.aborted) {
+          if (isCurrent(controller.signal)) {
             pageRef.current = undefined;
             setPage(undefined);
             setFailure(errorKey(error));
           }
         })
         .finally(() => {
-          if (!controller.signal.aborted) setLoading(false);
+          if (isCurrent(controller.signal)) setLoading(false);
         });
     }
     return () => load.current?.abort();
@@ -403,11 +465,11 @@ function TextReader({
     setFailure(undefined);
     try {
       const next = await readThrough(request, target, controller.signal, page);
-      if (!controller.signal.aborted) display(next);
+      if (isCurrent(controller.signal)) display(next);
     } catch (error) {
-      if (!controller.signal.aborted) setFailure(errorKey(error));
+      if (isCurrent(controller.signal)) setFailure(errorKey(error));
     } finally {
-      if (!controller.signal.aborted) setLoading(false);
+      if (isCurrent(controller.signal)) setLoading(false);
     }
   }
   async function fullText() {
@@ -421,16 +483,6 @@ function TextReader({
     if (result.status !== "ok" || result.truncated) throw new Error();
     return result.text ?? "";
   }
-  const area = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
-  const [headings, setHeadings] = useState<HTMLElement[]>([]);
-  const [section, setSection] = useState(0);
-  const [find, setFind] = useState(0);
-  const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<Range[]>([]);
-  const [index, setIndex] = useState(0);
-
-  const findStart = useRef(0);
 
   function jump(index: number) {
     const box = area.current!;
@@ -442,6 +494,10 @@ function TextReader({
   }
 
   function track(box: HTMLElement, items: HTMLElement[]) {
+    // Saved while this content is on screen: once the next content is
+    // rendered, scrollTop is already clamped to its height.
+    if (page)
+      positions.set(positionKey, { top: box.scrollTop, endLine: page.endLine });
     if (
       items.length &&
       box.scrollTop > 0 &&
@@ -469,16 +525,6 @@ function TextReader({
     }
     track(box, items);
   }, [page, positionKey, positions]);
-  useLayoutEffect(() => {
-    const box = area.current!;
-    return () => {
-      if (pageRef.current)
-        positions.set(positionKey, {
-          top: box.scrollTop,
-          endLine: pageRef.current.endLine,
-        });
-    };
-  }, [positions, positionKey]);
 
   function openFind() {
     findStart.current = area.current!.scrollTop;
@@ -545,7 +591,7 @@ function TextReader({
       const result = resultOf(
         await request("teams.task.search", { ...target, query }, signal),
       );
-      if (signal.aborted) return;
+      if (!isCurrent(signal)) return;
       if (result.status !== "ok") {
         display({ status: result.status });
         return;
@@ -565,17 +611,17 @@ function TextReader({
           current,
           through,
         );
-        if (signal.aborted) return;
+        if (!isCurrent(signal)) return;
         display(next);
       }
       setSearched(query);
     }
     void search()
       .catch((error) => {
-        if (!signal.aborted) setSearchFailure(errorKey(error));
+        if (isCurrent(signal)) setSearchFailure(errorKey(error));
       })
       .finally(() => {
-        if (!signal.aborted) setSearching(false);
+        if (isCurrent(signal)) setSearching(false);
       });
     return () => controller.abort();
   }, [
@@ -601,8 +647,9 @@ function TextReader({
       ),
     );
   }, [text, searched]);
-  const attachments = !file && entry.attachments.length > 0 && (
+  const attachments = !file && !!entry?.attachments.length && (
     <div
+      key={entry.eventId}
       className={cn(
         "flex w-full min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-border-subtle px-4 py-2 text-xs mobile:px-3 desktop:max-h-[25dvh] desktop:overflow-y-auto",
         split && "bg-muted/40",
@@ -724,6 +771,7 @@ function TextReader({
               {t("Search")}
             </Button>
             <Copy
+              resetKey={positionKey}
               label={label}
               text={page && hasMore(page) ? fullText : (text ?? "")}
               disabled={
@@ -786,7 +834,13 @@ function TextReader({
           <AsyncState
             compact
             t={t}
-            mode={page || !connected ? "ready" : failure ? "error" : "loading"}
+            mode={
+              page || (entry && !connected)
+                ? "ready"
+                : failure
+                  ? "error"
+                  : "loading"
+            }
             errorTitle={t(failure ?? "Could not load.")}
             emptyTitle=""
             onRetry={() => setRetry((v) => v + 1)}
@@ -807,7 +861,7 @@ function TextReader({
               </p>
             ) : (
               <>
-                {text && <Markdown text={text} file={file} />}
+                {text && <Markdown key={positionKey} text={text} file={file} />}
                 {page?.truncated && (
                   <p className="text-muted-foreground">
                     {t("Some long lines were truncated.")}

@@ -66,6 +66,7 @@ import type {
   DiffOpenRequest,
   FileHistoryRequest,
   FileOpenRequest,
+  GitOpenRequest,
   OpenFile,
   WorkspaceSearchRequest,
   WorktreeChoice,
@@ -256,9 +257,14 @@ type Session = {
   agentTargets: AgentTarget[];
   fileHistoryRequest?: FileHistoryRequest;
   diffOpenRequest?: DiffOpenRequest;
+  gitOpenRequest?: GitOpenRequest;
 };
 type RequestName =
-  "openRequest" | "searchRequest" | "fileHistoryRequest" | "diffOpenRequest";
+  | "openRequest"
+  | "searchRequest"
+  | "fileHistoryRequest"
+  | "diffOpenRequest"
+  | "gitOpenRequest";
 /** undefined while loading; "unavailable" when there is nothing usable to show. */
 type Shown = Session | "unavailable" | "missingHost" | undefined;
 
@@ -457,6 +463,7 @@ export function PopoutFilesApp() {
         agentTargets: payload.agentTargets ?? [],
         fileHistoryRequest: payload.fileHistoryRequest,
         diffOpenRequest: payload.diffOpenRequest,
+        gitOpenRequest: payload.gitOpenRequest,
       }),
     );
     await send({ kind: "shown", payload });
@@ -625,6 +632,8 @@ export function PopoutFilesApp() {
         return { ...current, fileHistoryRequest: message.request };
       if (message.kind === "open-diff")
         return { ...current, diffOpenRequest: message.request };
+      if (message.kind === "open-git")
+        return { ...current, gitOpenRequest: message.request };
       return { ...current, openRequest: message.request };
     });
   };
@@ -947,6 +956,8 @@ function PopoutFilesView({
         onFileHistoryShown={(id) => onRequestShown("fileHistoryRequest", id)}
         diffOpenRequest={session.diffOpenRequest}
         onDiffOpened={(id) => onRequestShown("diffOpenRequest", id)}
+        gitOpenRequest={session.gitOpenRequest}
+        onGitOpened={(id) => onRequestShown("gitOpenRequest", id)}
         onOpenFile={openFileInMain}
         agentTargets={session.agentTargets}
         onSendTextToTerminal={

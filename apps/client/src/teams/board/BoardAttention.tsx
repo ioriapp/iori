@@ -223,9 +223,9 @@ function BoardAttentionRow({
         <ItemButton
           kind="row"
           onClick={openTarget}
-          className="group min-w-0 flex-1 flex-col gap-0.5 rounded-xs text-left [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:justify-center"
+          className="-mx-1 -my-0.5 min-w-0 flex-1 flex-col gap-0.5 rounded-xs px-1 py-0.5 text-left hover:bg-muted/70 [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:justify-center"
         >
-          <span className="text-xs text-foreground group-hover:underline group-hover:underline-offset-3 wrap-anywhere">
+          <span className="text-xs text-foreground wrap-anywhere">
             <strong className="font-medium">{t(request.kind)}</strong> ·{" "}
             {request.role} · {item.title}
           </span>
@@ -345,7 +345,6 @@ export function BoardAttention({
   visible,
   requests,
   teamId,
-  hasPlan,
   now,
   t,
   onOpenTerminal,
@@ -356,7 +355,6 @@ export function BoardAttention({
   visible: boolean;
   requests: BoardAttentionRequest[];
   teamId: string;
-  hasPlan?: boolean;
   now: number;
   t: (key: string) => string;
   onOpenTerminal: (terminalId: string) => void;
@@ -380,9 +378,9 @@ export function BoardAttention({
   return (
     <section
       aria-label="Attention"
-      className="shrink-0 max-h-64 overflow-y-auto border-b border-border px-4 py-2 @3xl:px-6"
+      className="shrink-0 max-h-64 overflow-y-auto px-4 py-2 @3xl:px-6"
     >
-      <div className={cn("w-full", !hasPlan && "mx-auto max-w-240")}>
+      <div className="w-full">
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-1.5 font-heading text-sm font-semibold text-status-waiting-text">
             <StatusIndicator status="waiting" t={t} showTitle={false} />

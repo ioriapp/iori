@@ -70,6 +70,7 @@ export interface CliDefinition extends CliSummary {
   ) => "poll" | "claude-file-changed" | undefined;
   interrupt: InterruptMode;
   worktreeContext?: import("./worktree-context.ts").WorktreeContext;
+  teamRules?: import("./team-rules.ts").TeamRules;
   /** Other command names to try when `command` is absent or does not match. */
   aliases?: readonly string[];
   /** Arguments that print the version. Without them no version is read. */

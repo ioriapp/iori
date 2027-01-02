@@ -1,6 +1,9 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
 import { createTeam, launch } from "./fixtures/journeys.ts";
+import { git, repository } from "./support/reading.ts";
 import { taskHistory } from "./fixtures/task-history.ts";
 import {
   type App,
@@ -29,7 +32,7 @@ async function actorCommand(
     ok: boolean;
     data?: { task?: string; child?: string };
   };
-  expect(result.ok).toBe(true);
+  expect(result.ok, line).toBe(true);
   return result;
 }
 
@@ -99,7 +102,12 @@ test(
 
     await openBoardFromStart(page);
     const board = page.locator('[data-iori-view="board"]');
-    await expect(board.locator("[data-iori-board-plan]")).toHaveCount(0);
+    await expect(
+      board.getByRole("heading", { name: "Plan 0", exact: true }),
+    ).toBeVisible();
+    await expect(
+      board.getByRole("heading", { name: "Agents 2", exact: true }),
+    ).toBeVisible();
     const agentEntries = board.locator(
       "[data-iori-board-agents] [data-iori-board-orchestrator], [data-iori-board-agents] [data-iori-board-agent]",
     );
@@ -145,7 +153,7 @@ test(
 );
 
 test(
-  "PlanがないBoardで稼働中の子が0件なら完了・停止の担当を開いて履歴と読み取り専用Terminalを確認できる",
+  "PlanがないBoardで稼働中の子が0件なら完了・停止の担当を開いて履歴と読み取り専用Terminalを確認でき、文字のドラッグ選択では履歴を開かない",
   { tag: "@desktop" },
   async ({ page, registeredApp: app }) => {
     await createTeam(app, { name: "Board ended team" });
@@ -196,14 +204,20 @@ test(
 
     await openBoardFromStart(page);
     const board = page.locator('[data-iori-view="board"]');
-    await expect(board.locator("[data-iori-board-plan]")).toHaveCount(0);
     await expect(
-      board.locator("[data-iori-board-agents]").getByRole("heading", {
-        name: /^Agents/,
-      }),
+      board.getByRole("heading", { name: "Plan 0", exact: true }),
+    ).toBeVisible();
+    await expect(
+      board.getByRole("heading", { name: "Agents 0", exact: true }),
     ).toBeVisible();
     const finishedToggle = board.locator('[data-iori-action="board-finished"]');
     await expect(finishedToggle).toBeVisible();
+    await expect(finishedToggle).toHaveAttribute("aria-expanded", "false");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(board.locator("[data-iori-board-plan]")).toBeHidden();
+    await expect(finishedToggle).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await finishedToggle.click();
     await expect(finishedToggle).toHaveAttribute("aria-expanded", "true");
     const finishedRow = board
       .locator("[data-iori-board-agent]")
@@ -213,8 +227,17 @@ test(
       .filter({ hasText: "Stopped task" });
     await expect(finishedRow).toBeVisible();
     await expect(stoppedRow).toContainText("Stopped");
-    await finishedRow.getByTitle("Task history").first().click();
     const history = taskHistory(page);
+    const text = (await finishedRow
+      .getByText("scripted-parent", { exact: true })
+      .boundingBox())!;
+    const middle = text.y + text.height / 2;
+    await page.mouse.move(text.x + 1, middle);
+    await page.mouse.down();
+    await page.mouse.move(text.x + text.width - 1, middle, { steps: 5 });
+    await page.mouse.up();
+    await expect(history).toBeHidden();
+    await finishedRow.getByTitle("Task history").first().click();
     await expect(history).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(history).toBeHidden();
@@ -457,5 +480,210 @@ test(
       terminal.getByText("Read-only", { exact: true }),
     ).toBeVisible();
     await app.terminalText(await terminalId(terminal), "ACTOR_READY");
+  },
+);
+
+test(
+  "Boardの変更量は、残っている子のworktreeではブランチ全体を、削除後は子の全コミットの差分を開き、コミットがなければ押せない",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await repository(app.folder);
+    await createTeam(app, { name: "Board diff team" });
+    await app.open(page);
+    await openFolder(page, app);
+    await launch(page, "Board diff team");
+    const parentId = await terminalId(visibleTerminal(page));
+    await app.terminalText(parentId, "ACTOR_PROMPT:");
+    const board = page.locator('[data-iori-view="board"]');
+    const row = (child: string) =>
+      board.locator(`[data-iori-board-agent="${child}"]`);
+    const boardTab = page.locator('[data-iori-tab-kind="board"]');
+    const delegate = async (id: string, title: string) => {
+      const { data } = await actorCommand(app, parentId, id, [
+        "delegate",
+        "--role",
+        "Worker",
+        "--difficulty",
+        "medium",
+        "--title",
+        title,
+        "--worktree",
+        "new",
+        "--body",
+        "Work on this task.",
+      ]);
+      return data!.child!;
+    };
+    const runningChild = async (child: string) => {
+      await expect(
+        page.locator(`[data-iori-child-id="${child}"]`),
+      ).toHaveAttribute("data-iori-child-state", "running");
+      const { agents } = await app.request("teams.board", { cwd: app.folder });
+      return { child, cwd: agents.find((agent) => agent.id === child)!.cwd! };
+    };
+    const first = await delegate("delegate-commits", "Commit twice");
+    await page
+      .getByRole("button", { name: "Expand Board", exact: true })
+      .click();
+    const committed = await runningChild(first);
+    for (const name of ["first", "second"]) {
+      await writeFile(join(committed.cwd, `${name}.txt`), `${name} change\n`);
+      git(committed.cwd, "add", `${name}.txt`);
+      git(committed.cwd, "commit", "-m", `Add ${name}`);
+    }
+    const discarded = await runningChild(
+      await delegate("delegate-discard", "Leave uncommitted"),
+    );
+    await writeFile(join(discarded.cwd, "draft.txt"), "draft\n");
+
+    await openBoardFromStart(page);
+    const diff = (child: string) =>
+      row(child).locator('[data-iori-action="board-agent-diff"]');
+    const gitView = page.locator('[data-iori-view="git"]');
+    const branch = git(committed.cwd, "branch", "--show-current").trim();
+    await expect(diff(committed.child)).toContainText("2 files");
+    // The header adds up both worktrees, so it has no single diff to open.
+    const total = board.locator("header").getByText("· 3 files");
+    await expect(total).toBeVisible();
+    await expect(
+      board.locator("header").getByRole("button", { name: /files/ }),
+    ).toHaveCount(0);
+    await diff(committed.child).click();
+    await expect(
+      gitView.locator('[data-iori-part="git-list-header"]'),
+    ).toContainText(branch);
+    await expect(
+      gitView.locator('[data-iori-action="git-scope-branch"]'),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      gitView.getByText("first change", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      gitView.getByText("second change", { exact: true }),
+    ).toBeVisible();
+
+    await boardTab.click();
+    for (const [id, command] of [
+      ["finish-commits", ["finish", committed.child, "--decision", "accept"]],
+      [
+        "finish-discard",
+        ["finish", discarded.child, "--decision", "reject", "--discard"],
+      ],
+    ] as const)
+      await app.input(
+        parentId,
+        JSON.stringify({
+          id,
+          command: [...command, "--reason", "Checked", "--worktree", "remove"],
+        }) + "\r",
+      );
+    const finished = board.locator('[data-iori-action="board-finished"]');
+    await expect(finished).toHaveText("2 Finished");
+    await finished.click();
+    await expect(diff(committed.child)).toContainText("2 files");
+    const record = row(discarded.child).getByText("1 file");
+    await expect(record).toBeVisible();
+    await expect(diff(discarded.child)).toHaveCount(0);
+    await record.click();
+    await expect(taskHistory(page)).toBeHidden();
+
+    await diff(committed.child).click();
+    await expect(
+      gitView.locator('[data-iori-part="commit-range"]'),
+    ).toBeVisible();
+    await expect(
+      gitView.locator('[data-iori-action="git-commit-file-select"]'),
+    ).toHaveCount(2);
+    await expect(
+      gitView.getByText("first change", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      gitView.getByText("second change", { exact: true }),
+    ).toBeVisible();
+
+    await boardTab.click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await finished.click();
+    await expect(diff(committed.child)).toBeVisible();
+    await expect(record).toBeVisible();
+  },
+);
+
+test(
+  "Boardの見出しの変更量は、親と同じworktreeの変更で比較先のブランチがなければ作業ツリーの変更を開き、狭い幅で別のタブから戻ってもスクロール位置を保つ",
+  { tag: "@desktop" },
+  async ({ page, registeredApp: app }) => {
+    await repository(app.folder);
+    await createTeam(app, { name: "Board total team" });
+    await app.open(page);
+    await openFolder(page, app);
+    await launch(page, "Board total team");
+    const parentId = await terminalId(visibleTerminal(page));
+    await app.terminalText(parentId, "ACTOR_PROMPT:");
+    const children: string[] = [];
+    for (const title of ["First task", "Second task", "Third task"]) {
+      const { data } = await actorCommand(app, parentId, title[0]!, [
+        "delegate",
+        "--role",
+        "Worker",
+        "--difficulty",
+        "medium",
+        "--title",
+        title,
+        "--worktree",
+        "parent",
+        "--body",
+        "Work on this task.",
+      ]);
+      children.push(data!.child!);
+    }
+    for (const child of children.slice(1))
+      await actorCommand(app, parentId, `stop-${child}`, ["stop", child]);
+    for (let task = 1; task <= 8; task++)
+      await actorCommand(app, parentId, `add-${task}`, [
+        "plan",
+        "add",
+        "--title",
+        `Plan task ${task}`,
+      ]);
+    await writeFile(join(app.folder, "draft.txt"), "draft change\n");
+    await actorCommand(app, parentId, "goal", [
+      "plan",
+      "goal",
+      "--body",
+      Array.from({ length: 12 }, (_, i) => `Goal line ${i + 1}`).join("\n"),
+    ]);
+
+    await openBoardFromStart(page);
+    const board = page.locator('[data-iori-view="board"]');
+    await board.locator("header").getByRole("button", { name: /file/ }).click();
+    const gitView = page.locator('[data-iori-view="git"]');
+    await expect(
+      gitView.locator('[data-iori-action="git-scope-working"]'),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      gitView.getByText("draft change", { exact: true }),
+    ).toBeVisible();
+
+    await page.setViewportSize({ width: 390, height: 500 });
+    const views = page.getByRole("navigation", { name: "Workspace" });
+    await views.getByRole("button", { name: "Board" }).click();
+    await board.locator('[data-iori-action="board-finished"]').click();
+    await expect(
+      board
+        .locator("[data-iori-board-agent]")
+        .filter({ hasText: "Third task" }),
+    ).toBeVisible();
+    const last = board.locator('[data-iori-plan-task="4"]');
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    await expect(board.locator("header")).not.toBeInViewport();
+    const place = await last.boundingBox();
+    await views.getByRole("button", { name: "Files" }).click();
+    await expect(board).toBeHidden();
+    await views.getByRole("button", { name: "Board" }).click();
+    await expect(last).toBeInViewport();
+    expect(await last.boundingBox()).toEqual(place);
   },
 );

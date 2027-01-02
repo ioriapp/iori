@@ -662,7 +662,6 @@ export function WorktreeItem({
           </span>
         ) : (
           <MiddleEllipsis
-            key={plain || effectiveSelected ? "selected" : "unselected"}
             className={cn(
               "nav-worktree-name min-w-0 flex-1 overflow-hidden whitespace-nowrap",
               plain || effectiveSelected ? "font-semibold" : "font-normal",

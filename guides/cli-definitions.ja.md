@@ -286,7 +286,7 @@ Qoderのように、`hooks` の下でイベントごとにコマンドのhooks�
 
 会話ID・会話ファイルのパス・ツールの呼び出しIDが入る項目名は、`hooks` の `sessionId`・`transcript`・`toolId` に書きます。規則の `tool`・`response` にはツールの名前・応答の本文が入る項目名を書きます。`toolFinished: true` はツールの実行の終了です。失敗を知らせるときは `outcome: "failure"` と、理由が入る項目名か項目名の配列の `failure` を書きます。配列では、先に値がある項目を使います。
 
-Teamの起動時にhookから指示ファイルの内容を渡すには、`hooks` に `instruction` を追加します。`event` には `rules` に含めたイベント名を指定します。`format` は `stdout`、`additional-context`、`inject-steps`、`message`、`context`、`additional-context-snake-case` から選びます。ターンごとに呼ばれるhookには `once: true` を指定します。
+Teamの起動時にhookから指示ファイルの内容を渡すには、`hooks` に `instruction` を追加します。`event` には `rules` に含めたイベント名を指定します。`format` は `stdout`、`additional-context`、`inject-steps`、`message`、`context`、`additional-context-snake-case` から選びます。ターンごとに呼ばれるhookには `once: true` を指定します。`once: true` のhookでは、`PostCompact` または `post_compaction` を `rules` に含めておくと、圧縮後の次の呼び出しで指示を再配信します。`SessionStart` で渡す場合は、CLIが `source` を `compact` とした `SessionStart` を送るときに再配信します。
 
 ### `plugin-file`: CLI で動くプラグイン
 

@@ -6,7 +6,7 @@ import {
 } from "../components/ui/collapsible.tsx";
 import { ItemButton } from "../components/ui/item-button.tsx";
 import { translator } from "../i18n.ts";
-import { useEffect, useRef, useState, useMemo } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useMemo } from "react";
 import type { GitCommitFile, ReadResultByMethod } from "@iori/protocol";
 import {
   Select,
@@ -73,12 +73,59 @@ export function CommitDetail({
   const [error, setError] = useState<string>();
   const [retry, setRetry] = useState(0);
   const [dragHeight, setDragHeight] = useState<number>();
+  const [loaded, setLoaded] = useState<{
+    hash: string;
+    parent?: string;
+    files: GitCommitFile[];
+  }>();
+  const [filesError, setFilesError] = useState<unknown>();
+  const [jump, setJump] = useState<DiffCommand>();
   const detailRef = useRef<HTMLDivElement>(null);
+  const stopResize = useRef<() => void>(undefined);
+
+  // The elements stay while another commit is read; its state starts over.
+  const framesShown = useRef(false);
+  const [keepFrames, setKeepFrames] = useState(false);
+  const [shownHash, setShownHash] = useState(hash);
+  if (shownHash !== hash) {
+    setShownHash(hash);
+    setKeepFrames(framesShown.current);
+    setCommit(undefined);
+    setError(undefined);
+    setRetry(0);
+    setDragHeight(undefined);
+  }
+  const merge = (commit?.parents.length ?? 0) > 1;
+  // Another base than the commit's own parent shows a range of commits.
+  const compared =
+    merge || (commit && parent !== commit.parents[0]) ? parent : undefined;
+  const ready = commit && (!merge || compared);
+  const streamKey = JSON.stringify([hash, compared ?? ""]);
+  const [shownStream, setShownStream] = useState(streamKey);
+  if (shownStream !== streamKey) {
+    setShownStream(streamKey);
+    setLoaded(undefined);
+    setFilesError(undefined);
+    setJump(undefined);
+  }
+  // A read can settle before the effect of the previous commit is cleaned up.
+  const current = useRef({ hash, streamKey });
+  current.current = { hash, streamKey };
+  const frames = commit ? Boolean(ready) : keepFrames && !error;
+  useLayoutEffect(() => {
+    framesShown.current = frames;
+  }, [frames]);
+  useLayoutEffect(() => {
+    if (detailRef.current) detailRef.current.scrollTop = 0;
+    return () => stopResize.current?.();
+  }, [hash]);
   const activeHeight = dragHeight ?? detailHeight;
   useEffect(() => {
     const controller = new AbortController();
-    // The parent keys this component by hash. Keep the last body during a
-    // reconnect/read retry rather than blanking it and resetting the file list.
+    const stale = () =>
+      controller.signal.aborted || current.current.hash !== hash;
+    // Keep the last body during a reconnect/read retry of the same commit
+    // rather than blanking it and resetting the file list.
     void (async () => {
       const value = await transport.request(
         "git.commit",
@@ -96,32 +143,22 @@ export function CommitDetail({
         message += more.text;
         next = more.nextOffset;
       }
+      if (stale()) return;
       setCommit({ ...value, message });
       setError(undefined);
     })().catch((cause: unknown) => {
-      if (
-        controller.signal.aborted ||
-        isAbort(cause) ||
-        cause instanceof ReadConnectionLost
-      )
+      if (stale() || isAbort(cause) || cause instanceof ReadConnectionLost)
         return;
       setError(readErrorCopy(cause, locale));
     });
     return () => controller.abort();
   }, [transport, root, hash, retry, refreshKey]);
 
-  const merge = (commit?.parents.length ?? 0) > 1;
-  const compared = merge ? parent : undefined;
-  const ready = commit && (!merge || compared);
-  const [loaded, setLoaded] = useState<{
-    parent?: string;
-    files: GitCommitFile[];
-  }>();
-  const [filesError, setFilesError] = useState<unknown>();
-  const [jump, setJump] = useState<DiffCommand>();
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
+    const stale = () =>
+      controller.signal.aborted || current.current.streamKey !== streamKey;
     setFilesError(undefined);
     void readGitPages(async (start) => {
       const result = await transport.request(
@@ -132,18 +169,18 @@ export function CommitDetail({
       return { items: result.files, total: result.total };
     }, controller.signal)
       .then((files) => {
-        if (!controller.signal.aborted) setLoaded({ parent: compared, files });
+        if (!stale()) setLoaded({ hash, parent: compared, files });
       })
       .catch((error) => {
-        if (
-          !controller.signal.aborted &&
-          !(error instanceof ReadConnectionLost)
-        )
+        if (!stale() && !(error instanceof ReadConnectionLost))
           setFilesError(error);
       });
     return () => controller.abort();
   }, [ready, transport, root, hash, compared, refreshKey, retry]);
-  const files = loaded?.parent === compared ? loaded?.files : undefined;
+  const files =
+    loaded?.hash === hash && loaded.parent === compared
+      ? loaded.files
+      : undefined;
   const from = compared ?? commit?.parents[0];
   const items = useMemo<DiffItem[]>(
     () =>
@@ -201,8 +238,7 @@ export function CommitDetail({
           {error}
         </ReadingError>
       )}
-      {!commit && !error && <ReadingLoading label={t("Loading")} rows={5} />}
-      {commit && (
+      {(commit || !error) && (
         <div
           ref={detailRef}
           className={
@@ -217,57 +253,68 @@ export function CommitDetail({
           }
           data-iori-part="commit-detail"
         >
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span>{commit.author}</span>
-            <time>{formatDate(commit.authorTimeMs, locale)}</time>
-          </div>
-          {body.join("\n").trim() && (
-            <pre
-              className="my-2 font-sans text-xs leading-relaxed whitespace-pre-wrap text-foreground wrap-anywhere"
-              data-iori-part="commit-message"
-            >
-              {body.join("\n").trim()}
-            </pre>
+          {commit ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <span>{commit.author}</span>
+                <time>{formatDate(commit.authorTimeMs, locale)}</time>
+              </div>
+              {body.join("\n").trim() && (
+                <pre
+                  className="my-2 font-sans text-xs leading-relaxed whitespace-pre-wrap text-foreground wrap-anywhere"
+                  data-iori-part="commit-message"
+                >
+                  {body.join("\n").trim()}
+                </pre>
+              )}
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground [&_code]:font-mono">
+                {commit.parents.length === 0 && (
+                  <span>{t("Root commit (no parent)")}</span>
+                )}
+                {commit.parents.length === 1 && (
+                  <span>
+                    {t("Parent")} <code>{commit.parents[0]!.slice(0, 10)}</code>
+                  </span>
+                )}
+                {compared && !commit.parents.includes(compared) && (
+                  <code data-iori-part="commit-range">
+                    {compared.slice(0, 10)} → {hash.slice(0, 10)}
+                  </code>
+                )}
+                {merge && (
+                  <>
+                    <span>{t("Compare with parent")}</span>
+                    <Select value={parent ?? ""} onValueChange={onParent}>
+                      <SelectTrigger
+                        aria-label={t("Parent to compare")}
+                        data-iori-action="git-parent-select"
+                      >
+                        <SelectValue placeholder={t("Choose a parent")} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {commit.parents.map((value, index) => (
+                          <SelectItem key={value} value={value}>
+                            {t("Parent {value1}").replace("{value1}", () =>
+                              String(index + 1),
+                            )}{" "}
+                            · {value.slice(0, 10)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </>
+                )}
+              </div>
+            </>
+          ) : (
+            <ReadingLoading label={t("Loading")} rows={5} className="p-0" />
           )}
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground [&_code]:font-mono">
-            {commit.parents.length === 0 && (
-              <span>{t("Root commit (no parent)")}</span>
-            )}
-            {commit.parents.length === 1 && (
-              <span>
-                {t("Parent")} <code>{commit.parents[0]!.slice(0, 10)}</code>
-              </span>
-            )}
-            {merge && (
-              <>
-                <span>{t("Compare with parent")}</span>
-                <Select value={parent ?? ""} onValueChange={onParent}>
-                  <SelectTrigger
-                    aria-label={t("Parent to compare")}
-                    data-iori-action="git-parent-select"
-                  >
-                    <SelectValue placeholder={t("Choose a parent")} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {commit.parents.map((value, index) => (
-                      <SelectItem key={value} value={value}>
-                        {t("Parent {value1}").replace("{value1}", () =>
-                          String(index + 1),
-                        )}{" "}
-                        · {value.slice(0, 10)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </>
-            )}
-          </div>
         </div>
       )}
       {commit && !ready && (
         <div className="h-px flex-none bg-border" aria-hidden="true" />
       )}
-      {commit && ready && (
+      {frames && (
         <div
           role="separator"
           aria-orientation="horizontal"
@@ -300,13 +347,19 @@ export function CommitDetail({
               latest = clamp(startHeight + (moved.clientY - startY));
               setDragHeight(latest);
             };
-            const up = () => {
+            const stop = () => {
               window.removeEventListener("pointermove", move);
               window.removeEventListener("pointerup", up);
               window.removeEventListener("pointercancel", up);
+              stopResize.current = undefined;
+            };
+            const up = () => {
+              stop();
               setDragHeight(undefined);
               onDetailHeight?.(latest);
             };
+            stopResize.current?.();
+            stopResize.current = stop;
             window.addEventListener("pointermove", move);
             window.addEventListener("pointerup", up);
             window.addEventListener("pointercancel", up);
@@ -334,7 +387,7 @@ export function CommitDetail({
       {commit && merge && !compared && (
         <ReadingEmpty title={t("Choose a parent to see the changes.")} />
       )}
-      {ready && (
+      {frames && (
         <Collapsible
           open={!filesClosed}
           onOpenChange={(open) => onFilesClosed(!open)}
@@ -447,7 +500,7 @@ export function CommitDetail({
   return (
     <MultiDiffStream
       {...stream}
-      key={compared ?? ""}
+      streamKey={streamKey}
       items={items}
       overview={overview}
       jump={jump}

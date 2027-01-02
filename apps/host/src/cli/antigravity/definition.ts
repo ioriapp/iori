@@ -1,3 +1,4 @@
+import { writeAntigravityTeamRules } from "./team-rules.ts";
 import { models } from "./models.ts";
 // Launch/detection definition derived from Orca tui-agent-config.ts.
 // Copyright (c) 2026 Lovecast Inc.; MIT license: ../ORCA-LICENSE.txt.
@@ -11,21 +12,18 @@ import { monitorUsage } from "./usage.ts";
 // in definition.json.
 export const code: CliCode = {
   id: "antigravity",
+  teamRules: {
+    write: writeAntigravityTeamRules,
+    // Antigravity lists rules by path only once they exceed its token budget.
+    initialHook: { event: "SessionStart", format: "inject-steps" },
+  },
   worktreeContext: { hook: { event: "SessionStart", format: "inject-steps" } },
   // Later team input is pasted once the prompt enables bracketed paste.
   waitForBracketedPaste: true,
   resumeSkipsSessionStart: true,
   deliversInstructions: true,
-  launchEnvironment: (launch): Record<string, string> => ({
+  launchEnvironment: () => ({
     AGY_CLI_OSC7501: "on",
-    ...(launch?.instructionFile
-      ? {
-          IORI_CLI_HOOK_INSTRUCTION_FILE: launch.instructionFile,
-          IORI_CLI_HOOK_INSTRUCTION_CLI: "antigravity",
-          IORI_CLI_HOOK_INSTRUCTION_EVENT: "SessionStart",
-          IORI_CLI_HOOK_INSTRUCTION_FORMAT: "inject-steps",
-        }
-      : {}),
   }),
   modelCatalog: models,
   supportsUsage: true,
@@ -49,7 +47,20 @@ export const code: CliCode = {
     ...file.directories,
     ...file.instructionFile,
     ...(launch.cwd && launch.trustWorkspace
-      ? ["--settings", JSON.stringify({ trustedWorkspaces: [launch.cwd] })]
+      ? [
+          "--settings",
+          JSON.stringify({
+            trustedWorkspaces: [
+              ...new Set(
+                [
+                  launch.cwd,
+                  launch.commandMailboxDirectory,
+                  launch.teamFilesDirectory,
+                ].filter((path): path is string => Boolean(path)),
+              ),
+            ],
+          }),
+        ]
       : []),
     ...file.prompt,
   ],

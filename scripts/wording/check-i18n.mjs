@@ -55,8 +55,6 @@ const exceptions = new Map([
   ["Not found in this CLI's model list", "このCLIのモデル一覧に見つかりません"],
   ["{cli} usage limits are unavailable", "{cli}の利用枠を取得できません"],
   ["No matching records", "条件に合う記録はありません"],
-  ["No plan yet", "Planはまだありません"],
-  ["No agents yet", "子への委譲はまだありません"],
   ["No team conversation", "Teamを使った会話はありません"],
   ["No matching recent folders", "一致する最近使ったフォルダーはありません"],
   ["No matching folders", "一致するフォルダーはありません"],

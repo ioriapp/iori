@@ -122,3 +122,82 @@ test("1行省略ではcanvasを共有し、同じ幅での通知を省き、フ�
   });
   assert.equal(first(), text);
 });
+
+test("classNameとcomputed fontが通常と太字で変わると、同じspanと文字ノードのまま再計測して省略し直す", async (t) => {
+  const { root, container } = testRoot(t);
+  const text = "Check the workspace name";
+  let reads = 0;
+  const width = 100;
+  const classOf = (node: TestElement) =>
+    (node as TestElement & { className?: string }).className ??
+    node.getAttribute("class") ??
+    "";
+  const bold = (node: TestElement) =>
+    /(?:^|\s)font-semibold(?:\s|$)/.test(classOf(node));
+  const create = testDocument.createElement;
+  t.mock.method(testDocument, "createElement", (tag: string) => {
+    const el = create(tag) as TestElement;
+    if (tag === "span") {
+      Object.defineProperties(el, {
+        clientWidth: { get: () => width },
+        scrollWidth: { get: () => width },
+        scrollHeight: {
+          get(this: TestElement) {
+            reads++;
+            const value = (this.firstChild as TestText).data;
+            const segments = Array.from(
+              new Intl.Segmenter().segment(value),
+            ).length;
+            const unit = bold(this) ? 15 : 10;
+            return Math.ceil(
+              Math.ceil((segments * unit) / width) *
+                parseFloat(style.lineHeight),
+            );
+          },
+        },
+      });
+    }
+    return el;
+  });
+  const originalComputed = globalThis.getComputedStyle;
+  Object.assign(globalThis, {
+    getComputedStyle: (node: TestElement) => ({
+      ...style,
+      font: bold(node) ? "bold 14px sans-serif" : "14px sans-serif",
+    }),
+  });
+  t.after(() => {
+    Object.assign(globalThis, { getComputedStyle: originalComputed });
+  });
+  const render = (selected: boolean) =>
+    flushSync(() =>
+      root.render(
+        React.createElement(MiddleEllipsis, {
+          text,
+          twoLines: true,
+          className: `nav-worktree-name min-w-0 flex-1 overflow-hidden whitespace-nowrap ${
+            selected ? "font-semibold" : "font-normal"
+          }`,
+        }),
+      ),
+    );
+  render(false);
+  const span = container.children[0];
+  const label = span.firstChild as TestText;
+  const normal = label.data;
+  assert.notEqual(normal, text);
+  const normalReads = reads;
+
+  render(true);
+  assert.equal(container.children[0], span);
+  assert.equal(span.firstChild, label);
+  assert.ok(reads > normalReads);
+  assert.notEqual(label.data, normal);
+  assert.ok(label.data.length < normal.length);
+  const boldText = label.data;
+
+  render(false);
+  assert.equal(span.firstChild, label);
+  assert.equal(label.data, normal);
+  assert.notEqual(boldText, normal);
+});

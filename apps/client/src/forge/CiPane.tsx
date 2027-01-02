@@ -177,7 +177,9 @@ export type CiDetailHeaderProps = {
   meta: string;
   showSendFailure: boolean;
   agentTargets: AgentTarget[];
-  hasLogs: boolean;
+  /** The job has a log to read; its controls stay in place while it loads. */
+  showLogControls: boolean;
+  logControlsReady: boolean;
   wrap: boolean;
   jobUrl?: string;
   locale: string;
@@ -199,7 +201,8 @@ export function CiDetailHeader({
   meta,
   showSendFailure,
   agentTargets,
-  hasLogs,
+  showLogControls,
+  logControlsReady,
   wrap,
   jobUrl,
   locale,
@@ -209,7 +212,9 @@ export function CiDetailHeader({
   onOpenBrowser,
 }: CiDetailHeaderProps) {
   const t = translator(locale);
-  const hasDetailMoreActions = Boolean(hasLogs || (jobUrl && onOpenBrowser));
+  const hasDetailMoreActions = Boolean(
+    showLogControls || (jobUrl && onOpenBrowser),
+  );
 
   return (
     <div
@@ -228,7 +233,7 @@ export function CiDetailHeader({
           </span>
           <span
             title={title}
-            className="line-clamp-2 min-h-10 leading-5 min-w-0 flex-1 wrap-anywhere font-semibold text-foreground short-landscape:line-clamp-1 short-landscape:min-h-5"
+            className="line-clamp-2 leading-5 min-w-0 flex-1 wrap-anywhere font-semibold text-foreground short-landscape:line-clamp-1"
           >
             {title}
           </span>
@@ -252,13 +257,14 @@ export function CiDetailHeader({
           onSend={onSendFailure}
         />
       )}
-      {hasLogs && (
+      {showLogControls && (
         <Button
           variant="ghost"
           size="icon"
           aria-label={t("Find in log")}
           title={shortcutTitle(t, t("Find in log"), "Ctrl+F")}
           data-iori-action="ci-log-find"
+          disabled={!logControlsReady}
           onClick={onOpenFind}
         >
           <Search />
@@ -279,9 +285,10 @@ export function CiDetailHeader({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {hasLogs && (
+              {showLogControls && (
                 <DropdownMenuCheckboxItem
                   checked={wrap}
+                  disabled={!logControlsReady}
                   data-iori-action="ci-log-wrap"
                   className="mobile:min-h-11 [@media(pointer:coarse)]:min-h-11"
                   onCheckedChange={() => onToggleWrap()}
@@ -305,7 +312,7 @@ export function CiDetailHeader({
         )
       ) : (
         <>
-          {hasLogs && (
+          {showLogControls && (
             <Button
               variant={wrap ? "secondary" : "ghost"}
               size="icon"
@@ -313,6 +320,7 @@ export function CiDetailHeader({
               aria-label={t("Wrap long lines")}
               title={t("Wrap long lines")}
               data-iori-action="ci-log-wrap"
+              disabled={!logControlsReady}
               onClick={onToggleWrap}
             >
               <WrapText />
@@ -1212,9 +1220,11 @@ function CiWorkspace({
         forgeCiState(selected.job.status) === "failed"
       }
       agentTargets={onSendTextToTerminal ? agentTargets : []}
-      hasLogs={
+      showLogControls={
+        selected.kind === "job" && Boolean(ci.logs) && !logNotice
+      }
+      logControlsReady={
         selected.kind === "job" &&
-        Boolean(ci.logs) &&
         failureContext?.jobId === selected.job.id &&
         failureContext.hasLines
       }
@@ -1261,7 +1271,6 @@ function CiWorkspace({
           </>
         ) : (
           <CiLog
-            key={selected.job.id}
             header={detailHeader}
             hostKey={hostKey}
             root={root}

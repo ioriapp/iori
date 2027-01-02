@@ -328,7 +328,7 @@ export function BreadcrumbPath({
               ) : onSelectDirectory && !(fit.omitted && index === 0) ? (
                 <ItemButton
                   kind="inline"
-                  className="hover:text-foreground hover:underline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
+                  className="text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-ring [@media(pointer:coarse)]:min-h-10 [@media(pointer:coarse)]:min-w-10"
                   aria-label={t("Open folder in file tree: {name}").replace(
                     "{name}",
                     () => part,

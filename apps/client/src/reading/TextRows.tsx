@@ -104,6 +104,30 @@ export type TextPosition = {
   match?: TextMatch;
 };
 
+let sourceCount = 0;
+const sourceKeys = new WeakMap<TextSource, string>();
+/** Tells documents apart even when their revision and length are the same. */
+function sourceKey(source: TextSource): string {
+  let key = sourceKeys.get(source);
+  if (!key) sourceKeys.set(source, (key = String((sourceCount += 1))));
+  return key;
+}
+
+/** The position `characters` into the text of `element`. */
+function textPosition(
+  element: Element,
+  characters: number,
+): [Node, number] | undefined {
+  const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  let left = characters;
+  for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+    const { length } = node as Text;
+    if (left <= length) return [node, left];
+    left -= length;
+  }
+  return undefined;
+}
+
 // Rows longer than this are drawn by LongLine, which reads only what is in view.
 const INLINE_ROW_CHARS = 16_384;
 // Wrapping is turned off above this many rows; measured rows would not scroll smoothly.
@@ -335,6 +359,27 @@ export function TextRows({
   const searching = useRef<AbortController | undefined>(undefined);
   const copying = useRef<AbortController | undefined>(undefined);
   const viewport = useRef<HTMLDivElement>(null);
+  const documentKey = sourceKey(source);
+  // Another document starts without what was opened or reported for the last one.
+  const [shownDocument, setShownDocument] = useState(documentKey);
+  if (shownDocument !== documentKey) {
+    setShownDocument(documentKey);
+    setFindOpen(!scrollElement && Boolean(position.query));
+    setGoToOpen(false);
+    setStatus(undefined);
+    setScroll(undefined);
+    setFailure(undefined);
+    setEditorLine(undefined);
+    commentMenu.clear();
+  }
+  useLayoutEffect(
+    () => () => {
+      searching.current?.abort();
+      searching.current = undefined;
+      reveal.current = false;
+    },
+    [source],
+  );
   useLayoutEffect(() => {
     setCharacterSelection(undefined);
     setCopyFailure(undefined);
@@ -382,6 +427,40 @@ export function TextRows({
       scroller.scrollLeft -= box.left + gutter - rect.left + 24;
   };
   useLayoutEffect(revealMatch);
+  const effectiveWrap = wrap && source.count <= MAX_WRAPPED_ROWS;
+  // Wrapping draws the rows again, which drops the browser's selection in them.
+  const reselect = useRef(false);
+  const shownWrap = useRef(effectiveWrap);
+  const restoreSelection = () => {
+    if (!reselect.current) return;
+    const range = characterRef.current;
+    if (!range) {
+      reselect.current = false;
+      return;
+    }
+    const find = (point: TextPoint) => {
+      const texts = viewport.current?.querySelectorAll<HTMLElement>(
+        `[data-iori-row="${point.row}"] .reading-line-text`,
+      );
+      const text = [...(texts ?? [])].find(
+        ({ dataset }) =>
+          Number(dataset.textOffset ?? point.rowStart) === point.window,
+      );
+      return text && textPosition(text, point.windowCharacters);
+    };
+    const anchor = find(range.anchor);
+    const focus = find(range.focus);
+    if (!anchor || !focus) return;
+    reselect.current = false;
+    window.getSelection()?.setBaseAndExtent(...anchor, ...focus);
+  };
+  useLayoutEffect(() => {
+    if (shownWrap.current !== effectiveWrap) {
+      shownWrap.current = effectiveWrap;
+      reselect.current = Boolean(characterRef.current);
+    }
+    restoreSelection();
+  });
   const focusRows = () =>
     viewport.current
       ?.querySelector<HTMLElement>(".reading-virtual")
@@ -794,7 +873,6 @@ export function TextRows({
     return line === undefined ? undefined : { start: line, end: line };
   })();
 
-  const effectiveWrap = wrap && source.count <= MAX_WRAPPED_ROWS;
   const renderRow = (index: number) => {
     const row =
       (sameDocument ? heldRows.current.get(index) : undefined) ??
@@ -958,7 +1036,7 @@ export function TextRows({
           </span>
         ) : (
           <LongLine
-            key={`${source.revision}:${source.count}`}
+            key={`${documentKey}:${source.revision}:${source.count}`}
             read={source.read}
             start={row.byteOffset}
             locateEnd={(signal) => source.rowEnd(index, signal)}
@@ -1152,10 +1230,11 @@ export function TextRows({
               onRowsLayout?.(rows);
               // The virtualizer can mount the target without rerendering TextRows.
               revealMatch();
+              restoreSelection();
             }}
             scrollElement={scrollElement}
             scrollMargin={scrollMargin}
-            key={effectiveWrap || hasInlineSlots ? "wrap" : "fixed"}
+            documentKey={documentKey}
             count={source.count}
             retained={[
               ...(characters

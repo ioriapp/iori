@@ -41,6 +41,8 @@ import {
   type FileHistoryRequest,
   type FileOpenRequest,
   type FileOpenTarget,
+  type GitOpenOptions,
+  type GitOpenRequest,
   type WorkspaceSearchRequest,
   type WorkspaceTab,
   type WorkspaceViewServices,
@@ -88,7 +90,7 @@ type PendingPopoutAction = {
 /** What the window's View opens as it appears. */
 type PopoutRequests = Pick<
   PopoutFilesPayload,
-  "openRequest" | "fileHistoryRequest" | "diffOpenRequest"
+  "openRequest" | "fileHistoryRequest" | "diffOpenRequest" | "gitOpenRequest"
 >;
 
 const noop = () => undefined;
@@ -459,6 +461,7 @@ export function usePopoutFiles({
       current: ActivePopout,
       path: string,
       initialRequests?: PopoutRequests,
+      choice?: WorktreeChoice,
     ) => {
       const state = await readScopeLayout(current.scopeKey);
       if (!state || activePopoutRef.current !== current) return;
@@ -470,9 +473,13 @@ export function usePopoutFiles({
       const tab = snapshot.tabs.find((item) => item.id === current.tabId);
       if (!tab) return;
       const shown = current.scopeKey === layoutScope.current;
-      const worktrees = shown
+      const known = shown
         ? targetWorktreesRef.current
         : worktreesCacheRef.current;
+      const worktrees =
+        choice && !known.some((item) => samePath(item.path, choice.path))
+          ? [...known, choice]
+          : known;
       const { path: readingPath } = readingTabTarget(tab, worktrees);
       const stateKey = popoutViewStateKey(
         tab.kind,
@@ -509,6 +516,7 @@ export function usePopoutFiles({
       worktreePath: string | undefined,
       initialRequests?: PopoutRequests,
       message?: MainToPopoutMessage,
+      choice?: WorktreeChoice,
     ) => {
       const current = activePopoutRef.current;
       if (
@@ -516,9 +524,12 @@ export function usePopoutFiles({
         current?.tabId === tabId &&
         !samePath(current.worktreePath, worktreePath)
       ) {
-        void showPopoutWorktree(current, worktreePath, initialRequests).catch(
-          noop,
-        );
+        void showPopoutWorktree(
+          current,
+          worktreePath,
+          initialRequests,
+          choice,
+        ).catch(noop);
         return;
       }
       if (message) void emitToPopout(message);
@@ -580,9 +591,26 @@ export function usePopoutFiles({
     [forwardToPopout, nextRequestId],
   );
 
-  const forwardSelectWorktree = useCallback(
-    (tabId: string, path: string) => forwardToPopout(tabId, path),
-    [forwardToPopout],
+  const forwardOpenGit = useCallback(
+    (
+      tabId: string,
+      worktree: WorktreeChoice,
+      options?: Omit<GitOpenOptions, "label">,
+    ) => {
+      const request: GitOpenRequest | undefined = options && {
+        tabId,
+        ...options,
+        id: nextRequestId(),
+      };
+      forwardToPopout(
+        tabId,
+        worktree.path,
+        request && { gitOpenRequest: request },
+        request && { kind: "open-git", request },
+        worktree,
+      );
+    },
+    [forwardToPopout, nextRequestId],
   );
 
   const forwardWorkspaceSearch = useCallback(
@@ -924,7 +952,7 @@ export function usePopoutFiles({
     forwardOpenFile,
     forwardFileHistory,
     forwardOpenDiff,
-    forwardSelectWorktree,
+    forwardOpenGit,
     forwardWorkspaceSearch,
   };
 }

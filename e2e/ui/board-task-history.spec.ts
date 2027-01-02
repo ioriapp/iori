@@ -201,6 +201,10 @@ test(
     const nextAfter = (await nextButton.boundingBox())!;
     expect(Math.abs(prevAfter.y - prevBefore.y)).toBeLessThanOrEqual(1);
     expect(Math.abs(nextAfter.y - nextBefore.y)).toBeLessThanOrEqual(1);
+    await messages.getByRole("button", { name: /Delegated/ }).click();
+    await expect(body).toContainText("Review scope");
+    await history.getByRole("button", { name: /changes\.md/ }).click();
+    await expect(body).toContainText("Updates are signed.");
     await page.keyboard.press("Escape");
     await expect(body).toContainText("Review scope");
     const screenshot = history.getByRole("button", { name: /review\.png/ });
@@ -861,8 +865,17 @@ test(
     await second.click();
     await expect(body).toHaveText("Instructions: Build macOS");
 
+    const openParent = history.getByRole("button", {
+      name: "Open orchestrator conversation",
+    });
+    await expect(openParent).toBeEnabled();
+    const footer = await openParent.boundingBox();
+    await app.faults.hold("teams.task.events");
     await switcher.click();
     await page.getByRole("menuitemradio", { name: /Worker #1/ }).click();
+    await expect(openParent).toBeDisabled();
+    expect(await openParent.boundingBox()).toEqual(footer);
+    await app.faults.clear();
     await expect(body).toHaveText("Instructions: Build Linux");
     await expect(switcher).toContainText("Worker #1");
     // Focus stays on the switcher, so the dialog was not closed and reopened.
@@ -907,5 +920,35 @@ test(
     await expect(switcher).toBeFocused();
     await history.getByRole("button", { name: /Delegated/ }).tap();
     await expect(body).toHaveText("Instructions: Build Linux");
+  },
+);
+
+test(
+  "スマホのRecordsの詳細からブラウザーの「戻る」で一覧へ戻る",
+  { tag: "@phone" },
+  async ({ page, registeredApp: app }) => {
+    const delegate = await prepareReview(page, app, "Check the notes.", true);
+    await delegate();
+    await page.getByRole("button", { name: "Back to list" }).tap();
+    await page
+      .getByRole("button", { name: "AI Agents/Teams", exact: true })
+      .tap();
+    await page.getByRole("button", { name: "Records", exact: true }).tap();
+    const candidate = page
+      .getByRole("table", { name: "Worker", exact: true })
+      .getByRole("button", { name: app.cliId });
+    await candidate.tap();
+    const task = page
+      .locator("[data-iori-record-task]")
+      .filter({ hasText: "Review release" });
+    await expect(task).toBeVisible();
+    await app.back(page);
+    await expect(task).toBeHidden();
+    await expect(candidate).toBeVisible();
+    await app.back(page);
+    await expect(candidate).toBeHidden();
+    await expect(
+      page.getByRole("button", { name: "Records", exact: true }),
+    ).toBeVisible();
   },
 );

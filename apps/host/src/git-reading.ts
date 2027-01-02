@@ -623,6 +623,34 @@ async function recordedBase(
   return undefined;
 }
 
+async function startsBeforeMergeBase(
+  repository: Repository,
+  recorded: string,
+  base: string,
+  signal?: Signal,
+): Promise<boolean> {
+  const mergeBase = await collectGit(
+    repository.root,
+    ["merge-base", "--end-of-options", base, "HEAD"],
+    signal,
+    // 128: HEAD has no commit yet, as on an orphan branch.
+    [0, 1, 128],
+  );
+  if (mergeBase.code !== 0) return false;
+  const { code } = await collectGit(
+    repository.root,
+    [
+      "merge-base",
+      "--is-ancestor",
+      recorded,
+      mergeBase.stdout.toString("utf8").trim(),
+    ],
+    signal,
+    [0, 1, 128],
+  );
+  return code === 0;
+}
+
 async function gitBranches(
   repository: Repository,
   signal?: Signal,
@@ -678,7 +706,7 @@ async function gitBranches(
     "origin/master",
     "master",
   ].find((name) => name && tips.has(name));
-  if (!defaultBase && recorded) {
+  if (recorded) {
     const commit = await collectGit(
       repository.root,
       ["rev-parse", "--verify", "--quiet", recorded + "^{commit}"],
@@ -686,8 +714,20 @@ async function gitBranches(
       [0, 1],
     );
     if (commit.code === 0) {
-      defaultBase = recorded;
       branches.push(recorded);
+      // Merging or rebasing onto a newer default branch keeps that branch. A
+      // worktree cut from other work compares with the commit it started from.
+      if (
+        !matching.size &&
+        (!defaultBase ||
+          !(await startsBeforeMergeBase(
+            repository,
+            recorded,
+            defaultBase,
+            signal,
+          )))
+      )
+        defaultBase = recorded;
     }
   }
   return { current, defaultBase, branches };

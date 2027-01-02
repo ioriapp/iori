@@ -370,9 +370,11 @@ function WorkspaceFrameInner({
       popoutRef.current?.forwardOpenDiff(tabId, path, worktreePath, baseBranch),
     [],
   );
-  const forwardSelectWorktreeFromRef = useCallback(
-    (tabId: string, path: string) =>
-      popoutRef.current?.forwardSelectWorktree(tabId, path),
+  const forwardOpenGitFromRef = useCallback<
+    ReturnType<typeof usePopoutFiles>["forwardOpenGit"]
+  >(
+    (tabId, worktree, options) =>
+      popoutRef.current?.forwardOpenGit(tabId, worktree, options),
     [],
   );
   const forwardWorkspaceSearchFromRef = useCallback(
@@ -801,7 +803,7 @@ function WorkspaceFrameInner({
     forwardOpenFile: forwardOpenFileFromRef,
     forwardFileHistory: forwardFileHistoryFromRef,
     forwardOpenDiff: forwardOpenDiffFromRef,
-    forwardSelectWorktree: forwardSelectWorktreeFromRef,
+    forwardOpenGit: forwardOpenGitFromRef,
     forwardWorkspaceSearch: forwardWorkspaceSearchFromRef,
     registerFilesFlush: registerFilesFlushFromRef,
   });

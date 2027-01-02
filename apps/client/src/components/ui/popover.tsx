@@ -3,6 +3,90 @@ import { windowCollisionPadding } from "./window-collision-padding"
 import { cn } from "cn"
 import { Popover as PopoverPrimitive } from "radix-ui"
 
+// Same wait as VS Code's workbench.hover.delay.
+const HOVER_POPOVER_DELAY_MS = /Mac/.test(navigator.platform) ? 1500 : 500
+
+/**
+ * Opens one of several popovers on mouse hover, and pins it once activated.
+ * After a pinned popover closes, hover stays off until the pointer leaves.
+ */
+function useHoverPopover({
+  triggerSelector,
+  contentSelector,
+  keepOpen,
+  onClose,
+}: {
+  triggerSelector: string
+  contentSelector: string
+  /** Ignore pointer leave, for example while a nested menu is open. */
+  keepOpen: boolean
+  onClose: () => void
+}) {
+  const [opened, setOpened] = React.useState<string | null>(null)
+  const [pinned, setPinned] = React.useState(false)
+  const [takeFocus, setTakeFocus] = React.useState(false)
+  const suppressed = React.useRef<string | null>(null)
+  const timer = React.useRef<ReturnType<typeof setTimeout>>(undefined)
+  React.useEffect(() => () => clearTimeout(timer.current), [])
+
+  const cancelHover = () => clearTimeout(timer.current)
+  const close = () => {
+    cancelHover()
+    if (pinned && opened) suppressed.current = opened
+    setOpened(null)
+    setPinned(false)
+    setTakeFocus(false)
+    onClose()
+  }
+  const open = (key: string) => {
+    cancelHover()
+    setPinned(true)
+    setTakeFocus(true)
+    setOpened(key)
+  }
+  const pin = () => {
+    cancelHover()
+    setPinned(true)
+  }
+  const leavesTo = (related: EventTarget | null, selector: string) =>
+    !pinned &&
+    !keepOpen &&
+    !(related instanceof Element && related.closest(selector))
+
+  return {
+    takeFocus,
+    pin,
+    popoverProps: (key: string) => ({
+      open: opened === key,
+      onOpenChange: (value: boolean) => (value ? open(key) : close()),
+    }),
+    triggerProps: (key: string) => ({
+      onPointerEnter: (event: React.PointerEvent) => {
+        if (event.pointerType !== "mouse") return
+        if (pinned || suppressed.current === key) return
+        cancelHover()
+        timer.current = setTimeout(() => setOpened(key), HOVER_POPOVER_DELAY_MS)
+      },
+      onPointerLeave: (event: React.PointerEvent) => {
+        if (suppressed.current === key) suppressed.current = null
+        cancelHover()
+        if (leavesTo(event.relatedTarget, contentSelector)) setOpened(null)
+      },
+      onClick: (event: React.MouseEvent) => {
+        event.preventDefault()
+        if (pinned && opened === key) close()
+        else open(key)
+      },
+    }),
+    contentProps: {
+      onPointerEnter: cancelHover,
+      onPointerLeave: (event: React.PointerEvent) => {
+        if (leavesTo(event.relatedTarget, triggerSelector)) close()
+      },
+    },
+  }
+}
+
 function Popover({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
@@ -102,4 +186,5 @@ export {
   PopoverHeader,
   PopoverTitle,
   PopoverTrigger,
+  useHoverPopover,
 }

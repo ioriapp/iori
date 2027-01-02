@@ -135,6 +135,8 @@ export function ReadingPanel({
         onFileHistoryShown={props.onFileHistoryShown}
         diffOpenRequest={props.diffOpenRequest}
         onDiffOpened={props.onDiffOpened}
+        gitOpenRequest={props.gitOpenRequest}
+        onGitOpened={props.onGitOpened}
         onOpenFile={props.onOpenFile}
         agentTargets={props.agentTargets}
         onSendTextToTerminal={props.onSendTextToTerminal}

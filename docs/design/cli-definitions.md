@@ -247,7 +247,7 @@ hooks を持つ CLI は、CLI の設定へ iori の hook のコマンドを書�
 - **iori の項目の見分け方**: コマンドが iori の hook（`~/.iori/hooks/` の部品）を呼ぶ項目を、iori の項目とする。どの定義の項目かはコマンドの引数の `id` で見分け、定義ごとに自分の項目だけを追加・削除する。`id` の無い iori の項目は、そのファイルを書くどの定義も削除する。
 - **他の CLI の hook からの知らせ**: iori の hook のコマンドには、その定義の `id` を最後の引数として入れ、hook は知らせに `iori_cli`（その `id`）を付ける。出来事の名前と返答が無い時は、その引数に `-` を書く（Windows PowerShell は外部のコマンドへ渡す空の引数を落とし、後の引数が前へずれるため）。Terminal は、`iori_cli` が自分の CLI の `id` と違う知らせを捨てる。`iori_cli` の無い知らせ（`id` を持たないコマンドや部品から来るもの）は、その Terminal の CLI の知らせとして受ける。Grok のように他の CLI の設定（Claude Code の `~/.claude/settings.json`）も読む CLI で、他の CLI 用の iori の hook が呼ばれても、二重に数えない。正式対応の CLI の hook と部品（Pi・OpenCode）も同じく `id` を付ける。
 - **出来事の名前**: `events`・`list` の形では、iori の hook のコマンドに出来事の名前も入れ、知らせの `hook_event_name` をその名前にする。`rules` の `event` は設定ファイルに書く名前で書く（VT Code の `session_start` など。payload の名前が違っても合う）。`claude-settings` では CLI の payload の `hook_event_name` を使う。
-- **チームの指示（`instruction`）**: チームを起動・再開する時、`event` に指定した hook が指示ファイルの内容を返す。再開時に最初の依頼は送り直さない。出来事は `rules` に登録し、`format` は CLI が受け取る形式（`stdout`・`additional-context`・`inject-steps`・`message`・`context`・`additional-context-snake-case`）を選ぶ。ターンごとに呼ばれる hook に `once: true` を指定すると、起動・再開のたびに最初の呼び出しでだけ指示を渡す。`plugin-file` では `instruction: true` とし、プラグインが `IORI_CLI_HOOK_INSTRUCTION_FILE` から指示を読む。
+- **チームの指示（`instruction`）**: チームを起動・再開する時、`event` に指定した hook が指示ファイルの内容を返す。再開時に最初の依頼は送り直さない。出来事は `rules` に登録し、`format` は CLI が受け取る形式（`stdout`・`additional-context`・`inject-steps`・`message`・`context`・`additional-context-snake-case`）を選ぶ。ターンごとに呼ばれる hook に `once: true` を指定すると、起動・再開のたびに最初の呼び出しで指示を渡す。`PostCompact`、`post_compaction`、または `source: "compact"` の `SessionStart` を受け取ると配信済みの記録を消し、次の配信対象の呼び出しで一度だけ指示を渡す。`plugin-file` では `instruction: true` とし、プラグインが `IORI_CLI_HOOK_INSTRUCTION_FILE` から指示を読む。
 - **`rules`**: 上から順に見て、最初に合った規則で iori の状態（応答中・承認待ち・質問待ち・完了・失敗・終了）を決める。iori の hook は、`rules` に書いた出来事に足す。
   - `when` は payload の項目の値の一致で、`{ "not": … }` で否定を書ける。
   - `ignore` は、その出来事を捨てる。
@@ -256,6 +256,19 @@ hooks を持つ CLI は、CLI の設定へ iori の hook のコマンドを書�
 - **項目の名前**: 会話 ID・会話ファイル・応答の本文・ツール名・道具の ID・失敗の理由が、payload のどの項目に入るかを書く（`session_id` か `sessionId` か、など）。会話 ID（`sessionId`）・会話ファイル（`transcript`）・道具の ID（`toolId`）は `hooks` に、応答の本文（`response`）・ツール名（`tool`。応答中と承認待ちに使う）・失敗の理由（`failure`。先に値のある項目を使う）は規則に書く。
 - 承認待ちを知らせる出来事が無い CLI では、承認待ちを推測しない。インジケーターは応答中と完了だけになる（[技術設計](../architecture.md#cli)の「承認待ちと状態」と同じ）。
 - 直前の状態に依る判断（承認待ちの間の通知を無視する、など）や、道具の名前で質問待ちにする判断（Claude Code の `AskUserQuestion`）は、`rules` では書かない。正式対応のコードに残す。
+
+## チームの指示の配信
+
+| CLI                                                                       | 起動・圧縮・再開時の配信                                                                                                                                                                                                                         |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Antigravity CLI、Mistral Vibe、Cursor CLI                                 | `--add-dir` で渡すセッション専用の `AGENTS.md` に指示とポート案内を書く。Antigravity CLIは新規起動時の `SessionStart` hookでも指示を渡す。Cursor CLIは再開時の `sessionStart` hookでも指示を渡す。単独の会話には起動時のhookでポートを案内する。 |
+| Muse Code                                                                 | `SessionStart` hookで起動・再開・圧縮後の継続時に指示を渡す。                                                                                                                                                                                    |
+| Kimi Code、Hermes Agent                                                   | `UserPromptSubmit`、`pre_llm_call` でそれぞれ一度だけ指示を渡す。CLIから圧縮完了の通知を受けた時は、次の配信対象のhookで一度だけ渡し直す。                                                                                                       |
+| Claude Code、Codex、Pi、omp、OpenCode V1/V2、Grok Build、Qoder、CodeBuddy | システムプロンプトの引数や設定、プラグインで指示を渡す。ユーザーの既存引数との競合でhookへ切り替えるCLIは、そのCLIから圧縮完了または圧縮後の再開の通知を受けた時に指示を渡し直す。                                                               |
+
+Antigravity CLIのファイルはUTF-8で1ファイル23,500バイト以内とする。長い指示は可能な限り改行で分け、行が長ければ文字の境界で分ける。先頭以外は `.agents/rules/` に `always_on` のルールとして保存する。各ファイルは読み込み側に書き込み途中の内容が見えないように置き換え、不要になった分割ファイルは削除する。
+
+対象CLIの仕様は [Antigravity CLIのルール](https://antigravity.google/docs/rules/?tab=cli)、[Mistral Vibeの設定](https://docs.mistral.ai/vibe/code/cli/configuration)、[Cursor CLIのhooks](https://cursor.com/changelog/cli-jan-16-2026)、[Kimi Codeのhooks](https://moonshotai.github.io/kimi-code/en/customization/hooks.html)、[Hermes Agentのhooks](https://hermesagent.com/docs/user-guide/features/hooks)に記載されている。実CLIで確認できた範囲は[他社のCLIの互換の監視](../../verification/README.md#他社の-cli-の互換の監視)を参照する。
 
 ## プラグインだけを持つ CLI
 

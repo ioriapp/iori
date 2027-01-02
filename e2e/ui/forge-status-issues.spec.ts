@@ -130,7 +130,19 @@ test(
       exact: true,
     });
     await expect(ciButton).toBeVisible();
+    await app.faults.hold("forge.ci.log");
     await ciButton.click();
+
+    // The log's controls are in place while it loads, so nothing moves after.
+    const sendButton = page.locator(
+      '[data-iori-action="ci-send-failure-to-agent"]',
+    );
+    const findButton = page.locator('[data-iori-action="ci-log-find"]');
+    const wrapButton = page.locator('[data-iori-action="ci-log-wrap"]');
+    await expect(findButton).toBeDisabled();
+    await expect(wrapButton).toBeDisabled();
+    const sendBox = await sendButton.boundingBox();
+    await app.faults.clear();
 
     const ciLog = page.locator('[data-iori-view="ci-log"]');
     await expect(ciLog).toBeVisible();
@@ -141,9 +153,10 @@ test(
       head.slice(0, 7),
     );
 
+    await expect(findButton).toBeEnabled();
+    expect(await sendButton.boundingBox()).toEqual(sendBox);
+
     // PC wrap toggle works on desktop.
-    const wrapButton = page.locator('[data-iori-action="ci-log-wrap"]');
-    await expect(wrapButton).toBeVisible();
     await wrapButton.click();
     await expect(ciLog).toHaveAttribute("data-wrap", "true");
 
@@ -157,10 +170,11 @@ test(
     ).toHaveText("1/1");
 
     // Log search highlights matches and counts them.
-    await page.locator('[data-iori-action="ci-log-find"]').click();
-    await page
-      .locator('[data-iori-field="ci-log-find-input"]')
-      .fill("assertion");
+    await findButton.click();
+    await expect(
+      page.locator('[data-iori-field="ci-log-find-input"]'),
+    ).toBeFocused();
+    await page.keyboard.type("assertion");
     await expect(
       page.locator('[data-iori-part="ci-log-find-count"]'),
     ).toHaveText("1/1");
@@ -177,9 +191,6 @@ test(
 
     // Return to main's CI tab (no CLI on main) and send failure to feature worktree's CLI.
     await ciButton.click();
-    const sendButton = page.locator(
-      '[data-iori-action="ci-send-failure-to-agent"]',
-    );
     await expect(sendButton).toBeEnabled();
     await sendButton.click();
 

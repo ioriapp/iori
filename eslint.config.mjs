@@ -53,6 +53,14 @@ export default [
     rules: { "iori/no-dynamic-dialog-frame": "error" },
   },
   {
+    files: ["apps/client/src/**/*.{ts,tsx}"],
+    ignores: [
+      "apps/client/src/components/ui/tooltip.tsx",
+      "apps/client/src/components/ui/popover.tsx",
+    ],
+    rules: { "iori/no-custom-hover-delay": "error" },
+  },
+  {
     files: ["apps/client/src/catalog/**/*.{jsx,tsx}"],
     ignores: ["apps/client/src/catalog/catalog.tsx"],
     rules: { "iori/no-standalone-catalog-screen": "error" },

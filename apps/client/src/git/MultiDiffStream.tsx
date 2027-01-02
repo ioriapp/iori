@@ -121,6 +121,8 @@ type Review = {
   discard?: (item: DiffItem) => void;
 };
 type StreamProps = StreamOptions & {
+  /** Names what is compared. Another key starts over in the same elements. */
+  streamKey: string;
   items: DiffItem[];
   jump?: DiffCommand;
   review?: Review;
@@ -494,7 +496,7 @@ export function ReviewToolbar({
   );
 }
 
-// Each stream generation owns its documents. Mounted cards pin their pages;
+// Each stream session owns its documents. Mounted cards pin their pages;
 // the remaining budget holds recently visited files and nearby previews.
 const MAX_CACHED_PAGES = 128;
 class DiffCache {
@@ -808,17 +810,52 @@ function copyDiffSelection(event: React.ClipboardEvent<HTMLDivElement>) {
   event.stopPropagation();
   event.clipboardData.setData("text/plain", lines.join("\n"));
 }
+type Pin = { key: string; offset: number; row?: ReviewPosition["anchorRow"] };
+/** Reading state of one comparison. Late callbacks keep the session they
+ * started with, so they cannot change the one shown now. */
+type Session = {
+  streamKey: string;
+  positions: Map<string, TextPosition>;
+  pinned?: Pin;
+  measurements?: { key: string; rows: SharedRows };
+  lastJump?: DiffCommand;
+  previous: { keys: string[]; closed: boolean[] };
+  restore: boolean;
+  placed: boolean;
+};
+function newSession(streamKey: string): Session {
+  return {
+    streamKey,
+    positions: new Map(),
+    previous: { keys: [], closed: [] },
+    restore: true,
+    placed: false,
+  };
+}
 export function MultiDiffStream(props: StreamProps) {
   const {
+    streamKey,
     items,
     position,
-    onPosition,
     snapshot,
     review,
     overview,
     jump,
     active,
   } = props;
+  const [session, setSession] = useState(() => newSession(streamKey));
+  const [ready, setReady] = useState(false);
+  const [command, setCommand] = useState<DiffCommand>();
+  if (session.streamKey !== streamKey) {
+    setSession(newSession(streamKey));
+    setReady(false);
+    setCommand(undefined);
+  }
+  const currentSession = useRef(session);
+  currentSession.current = session;
+  const onPosition: StreamProps["onPosition"] = (change) => {
+    if (currentSession.current === session) props.onPosition(change);
+  };
   const [scroll, setScroll] = useState<HTMLDivElement | null>(null);
   const [overlay, setOverlay] = useState<HTMLDivElement | null>(null);
   const overviewRef = useRef<HTMLDivElement>(null);
@@ -834,11 +871,11 @@ export function MultiDiffStream(props: StreamProps) {
   }, []);
   const opened = useMemo(
     () => review?.openedFingerprints ?? new Map<string, string | undefined>(),
-    [review?.openedFingerprints, props.refreshKey, props.transport],
+    [review?.openedFingerprints, props.refreshKey, props.transport, session],
   );
   const cache = useMemo(
     () => new DiffCache(),
-    [props.transport, props.root, props.refreshKey],
+    [props.transport, props.root, props.refreshKey, session],
   );
   useEffect(() => () => cache.stop(), [cache]);
   const codeRow = useRowHeight(22);
@@ -858,9 +895,6 @@ export function MultiDiffStream(props: StreamProps) {
     (index: number) => (closed[index] ? "closed:" : "open:") + keys[index],
     [keys, closed, props.split, codeRow.height, hunkRow.height],
   );
-  type Pin = { key: string; offset: number; row?: ReviewPosition["anchorRow"] };
-  const pinned = useRef<Pin>(undefined);
-  const measurements = useRef<{ key: string; rows: SharedRows }>(undefined);
   // Keep the same focused header while the virtualizer still sees the old
   // scroll offset inside a long diff. Only a closed card has no body to mount.
   const currentIndex = keys.indexOf(position.activeTargetKey ?? "");
@@ -901,9 +935,8 @@ export function MultiDiffStream(props: StreamProps) {
     overscan: 0,
   });
   files.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) =>
-    !pinned.current && item.end <= (instance.scrollOffset ?? 0);
+    !session.pinned && item.end <= (instance.scrollOffset ?? 0);
   const rendered = files.getVirtualItems();
-  const [ready, setReady] = useState(false);
   const prefetch = useCallback(
     (
       first: number,
@@ -952,14 +985,8 @@ export function MultiDiffStream(props: StreamProps) {
     items.length,
     prefetch,
   );
-  const [command, setCommand] = useState<DiffCommand>();
-
-  const lastJump = useRef<DiffCommand | undefined>(undefined);
-  const previous = useRef({ keys, closed });
-  const restore = useRef(true);
   const saved = useRef(position);
   saved.current = position;
-  const positions = useRef(new Map<string, TextPosition>());
   const [, refreshPositions] = useReducer((n) => n + 1, 0);
   const current = items[Math.max(0, currentIndex)];
   const sectionHeight = (index: number) => (items[index]?.section ? 28 : 0);
@@ -969,13 +996,13 @@ export function MultiDiffStream(props: StreamProps) {
   // (not the sticky header's rectangle), plus the saved offset in a row
   // when text wraps. Re-evaluate after *both* file and row measurements.
   const align = () => {
-    const pin = pinned.current;
+    const pin = session.pinned;
     if (!active || !pin || !scroll?.clientHeight) return;
     const index = keys.indexOf(pin.key);
     if (index < 0) return;
     const row =
-      pin.row && measurements.current?.key === pin.key
-        ? measurements.current.rows.measurementsCache[pin.row.index]
+      pin.row && session.measurements?.key === pin.key
+        ? session.measurements.rows.measurementsCache[pin.row.index]
         : undefined;
     const top =
       row && pin.row ? row.start + pin.row.offset : topOf(index) + pin.offset;
@@ -983,25 +1010,25 @@ export function MultiDiffStream(props: StreamProps) {
   };
   const anchor = () => {
     if (!active || !scroll?.clientHeight || !items.length || !ready) return {};
-    const index = pinned.current
-      ? keys.indexOf(pinned.current.key)
+    const index = session.pinned
+      ? keys.indexOf(session.pinned.key)
       : (files.getVirtualItemForOffset(scroll.scrollTop)?.index ?? 0);
     const key = keys[index];
     if (!key) return {};
     const row =
-      props.wrap && measurements.current?.key === key
-        ? measurements.current.rows.getVirtualItemForOffset(scroll.scrollTop)
+      props.wrap && session.measurements?.key === key
+        ? session.measurements.rows.getVirtualItemForOffset(scroll.scrollTop)
         : undefined;
     const anchorRow =
       row && scroll.scrollTop >= row.start && scroll.scrollTop < row.end
         ? { index: row.index, offset: scroll.scrollTop - row.start }
         : undefined;
     return {
-      anchorRow: pinned.current ? pinned.current.row : anchorRow,
+      anchorRow: session.pinned ? session.pinned.row : anchorRow,
       activeTargetKey: key,
-      anchorOffset: pinned.current?.offset ?? scroll.scrollTop - topOf(index),
+      anchorOffset: session.pinned?.offset ?? scroll.scrollTop - topOf(index),
       diff:
-        positions.current.get(key) ??
+        session.positions.get(key) ??
         (key === saved.current.activeTargetKey
           ? saved.current.diff
           : undefined) ??
@@ -1035,8 +1062,17 @@ export function MultiDiffStream(props: StreamProps) {
   const motion = useVirtualTreeMotion(() => scroll, active && ready);
   useLayoutEffect(
     () => motion.cancel,
-    [scroll, props.root, props.refreshKey, props.split, jump],
+    [scroll, props.root, props.refreshKey, props.split, jump, session],
   );
+  // The scroll element outlives a session, and a hidden one keeps its old
+  // offset. Start at the top once it has a layout, before restoring a position.
+  useLayoutEffect(() => {
+    if (session.placed || !active || !scroll?.clientHeight) return;
+    session.placed = true;
+    scroll.scrollTop = 0;
+    files.scrollOffset = 0;
+    files.measure();
+  }, [session, active, scroll, files.scrollRect?.height]);
   const reveal = () => motion.reveal(".virtual-diff-body");
   const changeClosed = (index: number, value: boolean) => {
     const collapsed = { ...position.collapsed, [keys[index]]: value };
@@ -1045,13 +1081,13 @@ export function MultiDiffStream(props: StreamProps) {
   const go = (index: number, request?: DiffCommand) => {
     const key = keys[index];
     if (!key || !scroll) return;
-    pinned.current = { key, offset: 0 };
+    session.pinned = { key, offset: 0 };
     setCommand(request);
     onPosition({
       activeTargetKey: key,
       anchorOffset: 0,
       anchorRow: undefined,
-      diff: positions.current.get(key) ?? emptyPosition,
+      diff: session.positions.get(key) ?? emptyPosition,
       ...(closed[index]
         ? { collapsed: { ...position.collapsed, [key]: false } }
         : {}),
@@ -1062,10 +1098,10 @@ export function MultiDiffStream(props: StreamProps) {
   // beneath it for the browser to put it at the top.
   useLayoutEffect(() => {
     if (!active) {
-      pinned.current = undefined;
-      measurements.current = undefined;
+      session.pinned = undefined;
+      session.measurements = undefined;
       setCommand(undefined);
-      restore.current = true;
+      session.restore = true;
       return;
     }
     if (
@@ -1074,22 +1110,22 @@ export function MultiDiffStream(props: StreamProps) {
       margin !== overviewRef.current?.offsetHeight
     )
       return;
-    const prev = previous.current;
-    previous.current = { keys, closed };
+    const prev = session.previous;
+    session.previous = { keys, closed };
     const requested =
-      jump && jump !== lastJump.current ? keys.indexOf(jump.targetKey) : -1;
+      jump && jump !== session.lastJump ? keys.indexOf(jump.targetKey) : -1;
     if (requested >= 0) {
-      lastJump.current = jump;
+      session.lastJump = jump;
       go(requested, jump);
-    } else if (restore.current) {
+    } else if (session.restore) {
       if (currentIndex >= 0) {
         const offset = position.anchorOffset ?? 0;
-        pinned.current = {
+        session.pinned = {
           key: keys[currentIndex],
           offset,
           row: props.wrap && offset > 0 ? position.anchorRow : undefined,
         };
-        positions.current.set(
+        session.positions.set(
           keys[currentIndex],
           position.diff ?? emptyPosition,
         );
@@ -1099,7 +1135,7 @@ export function MultiDiffStream(props: StreamProps) {
         )
           changeClosed(currentIndex, false);
         if (position.anchorOffset === undefined && position.diff?.top) {
-          pinned.current = undefined;
+          session.pinned = undefined;
           scroll.scrollTop = topOf(currentIndex);
           setCommand({
             targetKey: keys[currentIndex],
@@ -1114,7 +1150,7 @@ export function MultiDiffStream(props: StreamProps) {
         position.activeTargetKey,
       );
       const index = Math.max(0, next ? keys.indexOf(next) : 0);
-      pinned.current = undefined;
+      session.pinned = undefined;
       scroll.scrollTop = index ? topOf(index) : 0;
       onPosition({
         activeTargetKey: keys[index],
@@ -1126,7 +1162,7 @@ export function MultiDiffStream(props: StreamProps) {
       const before = prev.keys.indexOf(keys[currentIndex]);
       if (before >= 0 && !prev.closed[before] && closed[currentIndex]) {
         const top = topOf(currentIndex);
-        pinned.current = {
+        session.pinned = {
           key: keys[currentIndex],
           offset: collapseAnchorScrollTop(scroll.scrollTop, top) - top,
         };
@@ -1137,14 +1173,23 @@ export function MultiDiffStream(props: StreamProps) {
         scroll.scrollTop = topOf(currentIndex) + (position.anchorOffset ?? 0);
       }
     }
-    restore.current = false;
+    session.restore = false;
     setReady(true);
-  }, [keys, closed, jump, active, scroll, margin, files.scrollRect?.height]);
+  }, [
+    session,
+    keys,
+    closed,
+    jump,
+    active,
+    scroll,
+    margin,
+    files.scrollRect?.height,
+  ]);
   useLayoutEffect(align);
   const moveFile = (step: number) => go(Math.max(0, currentIndex) + step);
   const request = (params: Partial<DiffCommand>) => {
     if (!current) return;
-    pinned.current = undefined;
+    session.pinned = undefined;
     const next = { id: Date.now(), targetKey: current.targetKey, ...params };
     if (closed[Math.max(0, currentIndex)]) go(Math.max(0, currentIndex), next);
     else setCommand(next);
@@ -1172,7 +1217,7 @@ export function MultiDiffStream(props: StreamProps) {
         return;
       }
       if (index === currentIndex && !closed[index]) {
-        pinned.current = undefined;
+        session.pinned = undefined;
         setCommand(command);
       } else go(index, command);
     },
@@ -1185,7 +1230,7 @@ export function MultiDiffStream(props: StreamProps) {
   };
   const allClosed = closed.every(Boolean);
   const release = () => {
-    pinned.current = undefined;
+    session.pinned = undefined;
     if (command) setCommand(undefined);
   };
   // Selecting a file leaves focus in the list. Its shortcuts also apply there.
@@ -1322,7 +1367,7 @@ export function MultiDiffStream(props: StreamProps) {
               const selected = current?.targetKey === key;
               const pos =
                 (selected ? position.diff : undefined) ??
-                positions.current.get(key) ??
+                session.positions.get(key) ??
                 emptyPosition;
               return (
                 <article
@@ -1351,8 +1396,8 @@ export function MultiDiffStream(props: StreamProps) {
                     onRowsLayout={
                       selected
                         ? (rows, commentRow) => {
-                            measurements.current = { key, rows };
-                            const pin = pinned.current;
+                            session.measurements = { key, rows };
+                            const pin = session.pinned;
                             if (commentRow !== undefined && pin?.key === key) {
                               const target = rows.measurementsCache[commentRow];
                               if (target) {
@@ -1368,7 +1413,7 @@ export function MultiDiffStream(props: StreamProps) {
                               command?.direction ||
                               command?.find
                             )
-                              pinned.current = undefined;
+                              session.pinned = undefined;
                             align();
                           }
                         : undefined
@@ -1396,7 +1441,7 @@ export function MultiDiffStream(props: StreamProps) {
                     position={{ ...pos, query: search.query, match: undefined }}
                     onPosition={(diff) => {
                       diff = { ...diff, query: "", match: undefined };
-                      positions.current.set(key, diff);
+                      session.positions.set(key, diff);
                       if (
                         diff.selection !== pos.selection ||
                         diff.query !== pos.query ||

@@ -51,6 +51,8 @@ import {
 } from "../terminal/manager.ts";
 import { collectGit } from "../git-process.ts";
 import { copyDeliveryFile } from "../fs/delivery-file.ts";
+import { teamRequestPrompt, writeTeamRules } from "../cli/team-rules.ts";
+import { worktreeContextText } from "../cli/worktree-context.ts";
 import {
   childAfterExit,
   childHasEnded,
@@ -119,6 +121,18 @@ const interruptKeys = {
   "double-esc": { sequence: "\u001b\u001b", keyName: "escape escape" },
   "separate-esc": { sequence: "\u001b", keyName: "escape escape" },
 };
+async function worktreeHead(cwd: string) {
+  const [branch, head] = await Promise.all(
+    [
+      ["symbolic-ref", "--quiet", "--short", "HEAD"],
+      ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+    ].map(async (args) => {
+      const { stdout } = await collectGit(cwd, args, undefined, [0, 1]);
+      return stdout.toString("utf8").trim() || undefined;
+    }),
+  );
+  return { branch, head };
+}
 const DEFAULT_CHECK_MINUTE_MS = 60_000;
 const DEFAULT_CHECK_POLL_MS = 5_000;
 
@@ -877,17 +891,7 @@ export class TeamManager {
             if (this.#gitReadings.get(cwd) === reading)
               this.#gitReadings.delete(cwd);
           }
-          const branch =
-            (
-              await collectGit(
-                cwd,
-                ["symbolic-ref", "--quiet", "--short", "HEAD"],
-                undefined,
-                [0, 1],
-              )
-            ).stdout
-              .toString("utf8")
-              .trim() || undefined;
+          const { branch, head } = await worktreeHead(cwd);
           for (const child of new Set([...group, ...active])) {
             if (
               periodic &&
@@ -896,6 +900,7 @@ export class TeamManager {
               continue;
             child.branch = branch;
             child.changes = changes;
+            child.headCommit = head !== child.baseCommit ? head : undefined;
             this.#saveChild(child);
           }
         } catch {
@@ -903,6 +908,25 @@ export class TeamManager {
         }
       }),
     );
+  }
+  /** The last chance to record what the undecided children did here. */
+  async #measureBeforeRemoval(
+    cwd: string,
+    children: TeamChild[],
+  ): Promise<void> {
+    for (const child of children) {
+      if (child.state === "finished" || !child.baseCommit) continue;
+      try {
+        const changes = await worktreeChanges(cwd, child.baseCommit);
+        const { branch, head } = await worktreeHead(cwd);
+        child.changes = changes;
+        child.branch = branch;
+        child.headCommit = head !== child.baseCommit ? head : undefined;
+        this.#saveChild(child);
+      } catch {
+        /* Keep a completed measurement; never substitute zero. */
+      }
+    }
   }
   boards() {
     return this.#queries.boards();
@@ -1286,6 +1310,7 @@ export class TeamManager {
           undefined,
           !terminalId,
           !running || Boolean(this.store.terminalSetup(c.terminalId)),
+          c.terminalId,
         );
         if (configure)
           this.terminals.configureTeamTerminal(c.terminalId, options);
@@ -1314,6 +1339,7 @@ export class TeamManager {
             undefined,
             true,
             Boolean(this.store.terminalSetup(child.terminalId)),
+            child.terminalId,
           ),
         );
       } catch {
@@ -1329,6 +1355,7 @@ export class TeamManager {
     initial?: (directory: string, instruction: string) => Promise<string>,
     preserveRoute = false,
     prepareOnly = !preserveRoute,
+    restoreTerminalId?: string,
   ): Promise<TeamTerminalOptions> {
     const key = commandKey(caller);
     if (!preserveRoute) this.#dispose(key, false);
@@ -1361,18 +1388,41 @@ export class TeamManager {
     );
     const child = caller.child ? this.#children.get(caller.child) : undefined;
     const role = child?.roleId;
+    const team = {
+      candidate:
+        "minimum" in candidate ? candidate : launchCandidate(candidate),
+      instructionFile: deliveredInstruction,
+      trustWorkspace: false,
+      teamFilesDirectory: deliveryDirectory,
+      commandDirectory,
+      commandMailboxDirectory: route.env.IORI_COMMAND_DIRECTORY!,
+      instructions,
+      ...(initialInput ? { initial: initialInput } : {}),
+    };
+    const rules = cliDefinitions.find(
+      (definition) => definition.id === candidate.cli,
+    )?.teamRules;
+    if (restoreTerminalId && rules) {
+      const record = this.store.terminal(restoreTerminalId);
+      const setup = this.store.terminalSetup(restoreTerminalId);
+      const directory =
+        this.store.terminalWorktree(restoreTerminalId) ?? record?.cwd;
+      const environment =
+        directory &&
+        (await this.store.worktreeEnvironment(directory, setup?.rootPath));
+      await writeTeamRules(
+        rules,
+        team,
+        environment
+          ? worktreeContextText(
+              Number(environment.IORI_PORT),
+              this.terminals.browserPreviewReady?.(),
+            )
+          : undefined,
+      );
+    }
     return {
-      team: {
-        candidate:
-          "minimum" in candidate ? candidate : launchCandidate(candidate),
-        instructionFile: deliveredInstruction,
-        trustWorkspace: false,
-        teamFilesDirectory: deliveryDirectory,
-        commandDirectory,
-        commandMailboxDirectory: route.env.IORI_COMMAND_DIRECTORY!,
-        instructions,
-        ...(initialInput ? { initial: initialInput } : {}),
-      },
+      team,
       env: route.env,
       conversation: caller.conversation,
       parentRouteId: caller.parentRouteId,
@@ -1625,7 +1675,11 @@ export class TeamManager {
             directory,
             request.text,
           );
-          return `Read ${instruction} and follow its instructions. Then read ${path} and follow its instructions.`;
+          return teamRequestPrompt(
+            cliDefinitions.find((definition) => definition.id === parent.cli),
+            instruction,
+            path,
+          );
         }),
     );
     options.teamId = team.id;
@@ -2481,6 +2535,8 @@ export class TeamManager {
             // Keep the stopped terminals available for resume if removal fails.
             if (child.terminalId) await this.#stopChild(child, "parent");
             await this.#stopGroup(others, []);
+            if (!residual)
+              await this.#measureBeforeRemoval(child.cwd!, [child, ...others]);
             if (command.skipRemoveCommand) return;
             const root =
               child.repository?.mainPath ??

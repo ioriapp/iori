@@ -320,7 +320,7 @@ function ActiveShares({
                   <ItemButton
                     kind="inline"
                     className={cn(
-                      "flex items-center gap-1 hover:underline",
+                      "flex items-center gap-1 transition-colors enabled:hover:bg-accent",
                       mobile && "h-touch-lg pb-4",
                     )}
                     title={origin}
@@ -340,7 +340,7 @@ function ActiveShares({
                   <ItemButton
                     kind="inline"
                     className={cn(
-                      "text-left hover:underline",
+                      "text-left transition-colors enabled:hover:bg-accent",
                       mobile && "h-touch-lg pb-4",
                     )}
                     title={agentLabel}

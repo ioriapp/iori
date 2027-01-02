@@ -20,9 +20,11 @@ function useImageUrl(
   locale: string,
   refresh: number,
 ) {
-  const [url, setUrl] = useState<string>();
-  const [error, setError] = useState<string>();
-  const [retry, setRetry] = useState(0);
+  // Each value names its file, so another file never shows it, even once.
+  const [loaded, setLoaded] = useState<{ path: string; url: string }>();
+  const [failure, setFailure] = useState<{ path: string; message?: string }>();
+  const [retry, setRetry] = useState({ path: info.path, count: 0 });
+  const retryCount = retry.path === info.path ? retry.count : 0;
   const shown = useRef<string | undefined>(undefined);
   const { attempt, begin } = useConnectionRetry(refresh);
   useEffect(() => {
@@ -36,31 +38,33 @@ function useImageUrl(
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      // The previous image stays until the new one is ready.
+      // A new revision replaces the shown image only once it is ready.
       if (shown.current) URL.revokeObjectURL(shown.current);
       shown.current = URL.createObjectURL(
         new Blob(parts, { type: info.mimeType }),
       );
-      setUrl(shown.current);
-      setError(undefined);
+      setLoaded({ path: info.path, url: shown.current });
+      setFailure(undefined);
     })().catch((cause: unknown) => {
       if (controller.signal.aborted || isAbort(cause)) return;
       if (cause instanceof ReadConnectionLost) return lost();
-      setError(readErrorCopy(cause, locale));
+      setFailure({ path: info.path, message: readErrorCopy(cause, locale) });
     });
     return () => controller.abort();
-  }, [transport, root, info.path, info.revision, retry, attempt, begin]);
+  }, [transport, root, info.path, info.revision, retryCount, attempt, begin]);
   useEffect(
     () => () => {
       if (shown.current) URL.revokeObjectURL(shown.current);
+      shown.current = undefined;
+      setLoaded(undefined);
+      setFailure(undefined);
     },
-    [],
+    [info.path],
   );
   return {
-    url,
-    error,
-    setError,
-    retry: () => setRetry((value) => value + 1),
+    url: loaded?.path === info.path ? loaded.url : undefined,
+    error: failure?.path === info.path ? failure.message : undefined,
+    retry: () => setRetry({ path: info.path, count: retryCount + 1 }),
   };
 }
 
@@ -141,6 +145,8 @@ export function ImageSurface({
       )}
       {(!error || url) && (
         <ImageViewport
+          // Another file starts fitted and unscrolled; a new revision keeps both.
+          resetKey={info.path}
           hideFooter
           toolsContainer={toolsContainer}
           onDimensionsChange={onDimensionsChange}

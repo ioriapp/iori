@@ -287,7 +287,7 @@ test("準備コマンドが終わってからworktreeでCLIを起動する", (t)
   }));
 
 for (const setupWorktree of [false, true])
-  test(`${setupWorktree ? "worktree 作成時" : "通常起動時"}、依頼のないチームは親の最初の入力を待ち、SessionStart でチームの指示を渡す`, (t) =>
+  test(`${setupWorktree ? "worktree 作成時" : "通常起動時"}、依頼のないチームは親の最初の入力を待ち、配信フォルダーのルールと起動時 hook の指示設定を用意する`, (t) =>
     runHostTest(t, async ({ client, dataRoot, stage }) => {
       const { path } = await repository(dataRoot);
       await writeFakeCli(
@@ -298,16 +298,16 @@ for (const setupWorktree of [false, true])
         console.log("agy 1.0.0");
       } else {
         const { readFileSync } = process.getBuiltinModule("node:fs");
-        const { execSync } = process.getBuiltinModule("node:child_process");
         const { join } = process.getBuiltinModule("node:path");
-        const settings = JSON.parse(readFileSync(join(process.getBuiltinModule("node:os").homedir(), ".gemini/config/hooks.json"), "utf8"));
-        const command = settings["iori-status"].SessionStart[0].command;
-        const context = JSON.parse(execSync(command, { input: "{}", encoding: "utf8" }));
-        const text = context.injectSteps?.map(step => step.systemMessage.systemMessage).join(" ");
+        const directory = process.env.IORI_TEAM_FILES_DIRECTORY;
+        const added = process.argv.some((arg, index) => arg === directory && process.argv[index - 1] === "--add-dir");
+        const text = added ? readFileSync(join(directory, "AGENTS.md"), "utf8") : "";
         console.log("FIRST_TURN:" + JSON.stringify({
           started: process.argv.includes("-i"),
-          received: text?.includes("TEAM_CONTEXT"),
-          ports: text?.match(/allocated ports (\\d+-\\d+) via/u)?.[1]
+          received: text.includes("TEAM_CONTEXT"),
+          roleHook: !!process.env.IORI_CLI_HOOK_INSTRUCTION_FILE,
+          portHook: !!process.env.IORI_CLI_HOOK_ENV_CONTEXT,
+          ports: text.match(/allocated ports (\\d+-\\d+) via/u)?.[1]
         }));
         process.argv.push("--no-ready");
         import(${JSON.stringify(new URL("../../verification/host/scripted-cli.mjs", import.meta.url).href)});
@@ -315,7 +315,7 @@ for (const setupWorktree of [false, true])
       );
       const team = await client.request("teams.create", {
         definition: {
-          name: "SessionStart",
+          name: "Workspace rules",
           description: "",
           instruction: "TEAM_CONTEXT",
           parent: {
@@ -376,7 +376,13 @@ for (const setupWorktree of [false, true])
       };
       assert.deepEqual(
         JSON.parse(output.match(/FIRST_TURN:(\{[^\r\n]*\})/u)[1]),
-        { started: false, received: true, ports: await expectedRange(cwd) },
+        {
+          started: false,
+          received: true,
+          roleHook: true,
+          portHook: false,
+          ports: await expectedRange(cwd),
+        },
       );
       if (setupWorktree) return;
       const events = await client.events();
@@ -411,6 +417,8 @@ for (const setupWorktree of [false, true])
       assert.deepEqual(reply, {
         started: true,
         received: true,
+        roleHook: true,
+        portHook: false,
         ports: await expectedRange(child.cwd),
       });
     }));

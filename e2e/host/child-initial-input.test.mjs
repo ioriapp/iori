@@ -268,14 +268,19 @@ test("Antigravity CLIの子は追加したリポジトリとそのworktreeで信
       };
     };
     stage(
-      "ioriが作ったworktreeの子は、そのフォルダーだけを信頼する指定を受ける",
+      "ioriが作ったworktreeの子は、作業ディレクトリと配信先を信頼する指定を受ける",
     );
     const created = await launched("new");
     assert.notEqual(created.cwd, repository);
     const settings = created.args.indexOf("--settings");
     assert.ok(settings >= 0, JSON.stringify(created.args));
     assert.deepEqual(JSON.parse(created.args[settings + 1]), {
-      trustedWorkspaces: [created.cwd],
+      trustedWorkspaces: [
+        created.cwd,
+        ...created.args.filter(
+          (_, index) => created.args[index - 1] === "--add-dir",
+        ),
+      ],
     });
     stage("最初の依頼は起動の引数で届く");
     const prompt = created.args.indexOf("-i");
@@ -284,12 +289,19 @@ test("Antigravity CLIの子は追加したリポジトリとそのworktreeで信
       created.args[prompt + 1],
       /^Open the file .+ and follow the delegated request\.$/u,
     );
-    stage("親のフォルダーで動く子も、そのフォルダーだけを信頼する指定を受ける");
+    stage(
+      "親のフォルダーで動く子も、作業ディレクトリと配信先を信頼する指定を受ける",
+    );
     const shared = await launched("parent");
     assert.equal(shared.cwd, repository);
     const sharedSettings = shared.args.indexOf("--settings");
     assert.ok(sharedSettings >= 0, JSON.stringify(shared.args));
     assert.deepEqual(JSON.parse(shared.args[sharedSettings + 1]), {
-      trustedWorkspaces: [shared.cwd],
+      trustedWorkspaces: [
+        shared.cwd,
+        ...shared.args.filter(
+          (_, index) => shared.args[index - 1] === "--add-dir",
+        ),
+      ],
     });
   }));

@@ -1,4 +1,5 @@
 import noBroadHas from "./rules/no-broad-has.mjs";
+import noCustomHoverDelay from "./rules/no-custom-hover-delay.mjs";
 import noDynamicDialogFrame from "./rules/no-dynamic-dialog-frame.mjs";
 import noStandaloneCatalogScreen from "./rules/no-standalone-catalog-screen.mjs";
 import noButtonRestyle from "./rules/no-button-restyle.mjs";
@@ -28,6 +29,7 @@ export default {
   },
   rules: {
     "no-broad-has": noBroadHas,
+    "no-custom-hover-delay": noCustomHoverDelay,
     "no-dynamic-dialog-frame": noDynamicDialogFrame,
     "no-standalone-catalog-screen": noStandaloneCatalogScreen,
     "no-button-restyle": noButtonRestyle,

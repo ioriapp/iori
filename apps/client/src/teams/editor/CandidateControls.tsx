@@ -1648,7 +1648,7 @@ export function ExecutionRow({
                               ? `${t("View Host limits")} ${summaryText}`
                               : t("View Host limits")
                           }
-                          className="inline-flex max-w-full items-center gap-0.5 text-right text-muted-foreground underline decoration-border underline-offset-2 transition-colors hover:text-link hover:decoration-link wrap-anywhere mobile:min-h-10"
+                          className="inline-flex max-w-full items-center gap-0.5 text-right text-muted-foreground transition-colors hover:text-foreground wrap-anywhere mobile:min-h-10"
                         >
                           <span>
                             {t("Host limits")} {summaryText}

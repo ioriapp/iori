@@ -180,6 +180,17 @@ test("findErrorLines returns 0-based indices of error and failure lines in ascen
   assert.deepEqual(findErrorLines([]), []);
 });
 
+test("findErrorLines finds compiler errors after file(line,column), file:line and file:line:column", () => {
+  const lines = [
+    "src/app.ts(12,5): error TS2322: Type 'string' is not assignable.",
+    "src/app.ts:12: error TS2322: Type 'string' is not assignable.",
+    "src/app.ts:12:5: error: expected expression",
+    "src/app.ts:12:5: warning: unused variable",
+    "src/app.ts:12: errors are listed below",
+  ].map(parseLogLine);
+  assert.deepEqual(findErrorLines(lines), [0, 1, 2]);
+});
+
 test("findStepLineIndices maps steps to heading indices and omits unmatched steps", () => {
   const synthetic = [
     "##[group]Set up job",

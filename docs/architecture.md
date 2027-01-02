@@ -139,7 +139,9 @@ SIGUSR2はNodeの診断レポートをHost保存先の `diagnostics/` へ出す�
 
 ## CLI
 
-ioriが起動するCLI（単独・チーム親・チーム子）には、公式の非破壊の経路（SessionStart hook・プラグイン、または追加システムプロンプトの引数・設定）から `IORI_PORT` と割り当て範囲（`IORI_PORT` から `IORI_PORT+9`）、および確認用ページやモックアップは `file://` ではなく割り当てポートの `http://localhost:<port>/` で提示する旨を通知する。ユーザーの会話入力・`AGENTS.md`・`CLAUDE.md` およびユーザーの既存起動引数・設定は書き換えない。Codexはチーム役割配布に従来の `-c developer_instructions` を維持し、0.156以上のSessionStart hookはポート案内専用とする（0.156未満は既存設定の上書きを避け環境変数のみ）。Pi・ompは `--append-system-prompt` による上書きを避けて既存拡張の `before_agent_start` から追記し、Cursor・Muse Codeは既存のチーム役割配布を維持してポート案内のみhookで渡す。Grok Buildは `--rules` でポート案内とチームの指示を追加する。ユーザーが既に `--rules` を指定しているときは、起動引数を変更せずhookから指示を渡す。未対応のカスタムCLIには環境変数だけを渡し、会話を自動開始しない。
+ioriが起動するCLIには、CLIのhook・プラグイン・追加システムプロンプト・ワークスペースルールのいずれかで、`IORI_PORT` の割り当て範囲（`IORI_PORT` から `IORI_PORT+9`）と、確認用ページを割り当てポートの `http://localhost:<port>/` で提示する手順を渡す。未対応のカスタムCLIには環境変数だけを渡す。Codex 0.156未満には、既存設定の上書きを避けてポートの環境変数だけを渡す。
+
+チームの指示はHostの `team-files` を正本とし、親と子、親の引き継ぎ、子の再開ごとに独立した配信フォルダーへコピーする。Antigravity CLI・Mistral Vibe・Cursor CLIには、`--add-dir` で渡す配信フォルダーに、指示とポート案内を含む `AGENTS.md` を生成する。個人設定やGitの作業ツリーには配信ファイルを作成しない。Hostの再起動で動作中のCLIに再接続する時も同じ配信先を復元する。CLIごとの経路は[チームの指示の配信](design/cli-definitions.md#チームの指示の配信)を参照する。
 
 どのCLIも、CLI自身の画面（PTY）で使え、チームを含む主な機能を使える。
 

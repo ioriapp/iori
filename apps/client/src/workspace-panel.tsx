@@ -103,6 +103,10 @@ export type WorkspacePanelProps = {
   diffOpenRequest?: DiffOpenRequest;
   /** The diff request was handled; it is not opened again. */
   onDiffOpened: (id: number) => void;
+  /** What this Git View is asked to show. */
+  gitOpenRequest?: GitOpenRequest;
+  /** The request was shown; it is not shown again. */
+  onGitOpened: (id: number) => void;
   /** Inserts a quoted path into the worktree's active Terminal without Enter. */
   onSendPathToTerminal?: (absolutePath: string) => void;
   /** Eligible non-child Agent/Terminal destinations for inserting review comments or CI failures. */
@@ -163,6 +167,18 @@ export type DiffOpenRequest = {
   baseBranch?: string;
   id: number;
 };
+/** What a Git View opens with; `label` names a worktree the list lacks. */
+export type GitOpenOptions = {
+  label?: string;
+  scope?: "working" | "branch";
+  baseBranch?: string;
+  /** With `parent`, the changes from that commit to `hash`. */
+  commit?: { hash: string; parent?: string };
+};
+export type GitOpenRequest = Omit<GitOpenOptions, "label"> & {
+  tabId: string;
+  id: number;
+};
 export type WorkspaceSearchRequest = {
   tabId: string;
   folder?: string;
@@ -188,6 +204,8 @@ export type WorkspaceViewServices = {
   openDiff: (path: string, worktreePath: string, baseBranch?: string) => void;
   diffOpenRequest?: DiffOpenRequest;
   diffOpened: (id: number) => void;
+  gitOpenRequest?: GitOpenRequest;
+  gitOpened: (id: number) => void;
   sendPathToTerminal?: (absolutePath: string, worktreePath: string) => void;
   agentTargets?: AgentTarget[];
   sendTextToTerminal?: (text: string, terminalId?: string) => boolean;
@@ -392,6 +410,11 @@ export function panelProps(
         ? services.diffOpenRequest
         : undefined,
     onDiffOpened: (id) => services?.diffOpened(id),
+    gitOpenRequest:
+      services?.gitOpenRequest?.tabId === tab.id
+        ? services.gitOpenRequest
+        : undefined,
+    onGitOpened: (id) => services?.gitOpened(id),
     onSendPathToTerminal: services?.sendPathToTerminal
       ? (absolutePath) => services.sendPathToTerminal!(absolutePath, path)
       : undefined,

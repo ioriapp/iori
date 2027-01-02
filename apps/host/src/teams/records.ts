@@ -131,6 +131,8 @@ export interface TeamChild {
   terminalId?: string;
   cwd?: string;
   baseCommit?: string;
+  /** HEAD when last measured, if it moved from baseCommit. */
+  headCommit?: string;
   worktree: string;
   repository?: {
     mainPath: string;

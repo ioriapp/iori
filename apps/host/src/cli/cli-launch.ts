@@ -1,9 +1,10 @@
 import { instructionOncePath } from "./definition-builder.ts";
 import {
   sessionContext,
-  portContext,
+  worktreeContextText,
   writeContextFile,
 } from "./worktree-context.ts";
+import { writeTeamRules } from "./team-rules.ts";
 import {
   startupArgumentWords,
   startupArgumentsSet,
@@ -95,6 +96,7 @@ export async function buildCliLaunch(
     command: _command,
     hooks,
     worktreeContext,
+    teamRules,
     launchArguments,
     supportsHooks,
     observedModel: _observedModel,
@@ -142,12 +144,19 @@ export async function buildCliLaunch(
       savedWords?.some((word) => word.value === "--"));
   const text =
     options?.worktreeEnvironment && worktreeContext
-      ? portContext(Number(options.worktreeEnvironment.IORI_PORT)) +
-        (options.browserPreviewReady
-          ? (worktreeContext === "rules" && !rulesViaHook ? " " : "\n") +
-            "When the user explicitly shares a Web Preview tab with you, use `iori preview --help` to inspect or interact with it."
-          : "")
+      ? worktreeContextText(
+          Number(options.worktreeEnvironment.IORI_PORT),
+          options.browserPreviewReady,
+          worktreeContext === "rules" && !rulesViaHook ? " " : "\n",
+        )
       : undefined;
+  const persistentRules = team?.instructionFile ? teamRules : undefined;
+  if (team && persistentRules)
+    await writeTeamRules(persistentRules, team, text);
+  const rulesHook =
+    activeHooks &&
+    (team?.resume ? persistentRules?.resumeHook : persistentRules?.initialHook);
+
   const channel =
     typeof worktreeContext === "object"
       ? worktreeContext
@@ -232,10 +241,16 @@ export async function buildCliLaunch(
       ...options?.worktreeEnvironment,
       ...(execution ? teamEnvironment?.(execution) : {}),
       ...launchEnvironment?.(
-        execution ? { ...execution, version } : undefined,
+        execution
+          ? {
+              ...execution,
+              version,
+              ...(persistentRules && { instructionFile: "" }),
+            }
+          : undefined,
         contextFile,
       ),
-      ...(activeHooks && text && channel
+      ...(activeHooks && text && channel && !persistentRules
         ? {
             IORI_CLI_HOOK_ENV_CONTEXT: text,
             IORI_CLI_HOOK_ENV_CLI: cli.id,
@@ -245,7 +260,20 @@ export async function buildCliLaunch(
             }),
           }
         : {}),
-      ...(roleViaHook && channel && team?.instructionFile
+      ...(rulesHook && team
+        ? {
+            IORI_CLI_HOOK_INSTRUCTION_FILE: team.instructionFile,
+            IORI_CLI_HOOK_INSTRUCTION_CLI: cli.id,
+            IORI_CLI_HOOK_INSTRUCTION_EVENT: rulesHook.event,
+            IORI_CLI_HOOK_INSTRUCTION_FORMAT: rulesHook.format,
+            ...(!team.resume && {
+              IORI_CLI_HOOK_INSTRUCTION_ONCE: instructionOncePath(
+                team.teamFilesDirectory,
+              ),
+            }),
+          }
+        : {}),
+      ...(!persistentRules && roleViaHook && channel && team?.instructionFile
         ? {
             IORI_CLI_HOOK_INSTRUCTION_FILE: team.instructionFile,
             ...(hook && {

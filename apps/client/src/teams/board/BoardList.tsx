@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type RefObject,
 } from "react";
 import type {
   BoardAgent,
@@ -15,6 +16,7 @@ import { cn } from "cn";
 import { TaskHistory, type OpenTeamTerminal } from "../TaskHistory.tsx";
 import { BoardAgents } from "./BoardAgents.tsx";
 import { BoardPlan } from "./BoardPlan.tsx";
+import type { GitOpenOptions } from "../../workspace-panel.tsx";
 import type { Delegation } from "../history/history-window.ts";
 import {
   groupAgentsByTask,
@@ -25,15 +27,42 @@ import {
   sortActiveAgentGroups,
 } from "./board-state.tsx";
 
+/** Hiding a tab loses its scroll position, so it is put back when shown. */
+export function useKeptScroll(
+  ref: RefObject<HTMLElement | null>,
+  visible: boolean,
+  conversationId: string | undefined,
+) {
+  const top = useRef(0);
+  useLayoutEffect(() => {
+    top.current = 0;
+  }, [conversationId]);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!visible || !element) return;
+    // Showing the tab replays the opening of every open section. Its rows
+    // would move the position while they grow, so they are at full height first.
+    for (const animation of element.getAnimations({ subtree: true }))
+      if (Number.isFinite(animation.effect?.getComputedTiming().endTime))
+        animation.finish();
+    element.scrollTop = top.current;
+    const save = () => {
+      if (element.clientHeight > 0) top.current = element.scrollTop;
+    };
+    element.addEventListener("scroll", save, { passive: true });
+    return () => element.removeEventListener("scroll", save);
+  }, [ref, visible]);
+}
+
 export function BoardList({
   host,
+  visible,
   parentCwd,
   conversation,
   activeParent,
   terminals,
   agents,
   cliNames,
-  hasPlan,
   isTwoColumn,
   now,
   language,
@@ -44,24 +73,25 @@ export function BoardList({
   onStopChild,
 }: {
   host: string;
+  visible: boolean;
   parentCwd: string;
   conversation: BoardConversation;
   activeParent?: TerminalSummary;
   terminals: TerminalSummary[];
   agents: BoardAgent[];
   cliNames: Readonly<Record<string, string>>;
-  hasPlan: boolean;
   isTwoColumn: boolean;
   now: number;
   language: string;
   t: (key: string) => string;
   onOpenConversation: (terminalId: string) => void;
   onOpenTerminal: OpenTeamTerminal;
-  onOpenGit: (cwd: string) => void;
+  onOpenGit: (cwd: string, options?: GitOpenOptions) => void;
   onStopChild?: (child: ChildSummary) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const planScrollRef = useRef<HTMLDivElement>(null);
+  const agentsScrollRef = useRef<HTMLDivElement>(null);
   const initialScrolledRef = useRef(false);
   const userScrolledRef = useRef(false);
   const highlightTimerRef = useRef<number>(undefined);
@@ -78,11 +108,42 @@ export function BoardList({
   const [showCompleted, setShowCompleted] = useState(false);
   const [showCancelled, setShowCancelled] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
+  const [showFinished, setShowFinished] = useState(false);
   const [history, setHistory] = useState<{
     agent: BoardAgent;
     trigger: HTMLButtonElement;
     openId: number;
   }>();
+
+  // Switching conversations keeps the columns mounted, so drop everything that
+  // belongs to the previous one before its first render.
+  const [shownConversation, setShownConversation] = useState(conversation.id);
+  if (shownConversation !== conversation.id) {
+    setShownConversation(conversation.id);
+    setPlanOriginTask(undefined);
+    setAgentsOriginTask(undefined);
+    setJumpedTask(undefined);
+    setPendingJumpTask(undefined);
+    setRecentlyStoppedTaskIds(new Set());
+    setShowCompleted(false);
+    setShowCancelled(false);
+    setShowActivity(false);
+    setShowFinished(false);
+    setHistory(undefined);
+  }
+  const conversationIdRef = useRef(conversation.id);
+  // Runs before the initial scroll below, which relies on these resets.
+  useLayoutEffect(() => {
+    conversationIdRef.current = conversation.id;
+    window.clearTimeout(highlightTimerRef.current);
+    jumpingRef.current = false;
+    initialScrolledRef.current = false;
+    userScrolledRef.current = false;
+    if (planScrollRef.current) planScrollRef.current.scrollTop = 0;
+    if (agentsScrollRef.current) agentsScrollRef.current.scrollTop = 0;
+  }, [conversation.id]);
+  useKeptScroll(planScrollRef, visible, conversation.id);
+  useKeptScroll(agentsScrollRef, visible, conversation.id);
 
   const plan = conversation.plan;
   const partitions = partitionBoardPlan(plan, agents);
@@ -101,7 +162,6 @@ export function BoardList({
   const endedGroups = allGroups.filter(
     (group) => !activeGroupTaskIds.has(group.taskId),
   );
-  const [showFinished, setShowFinished] = useState(activeGroups.length === 0);
   const highlightedPlanTask = jumpedTask ?? planOriginTask ?? agentsOriginTask;
 
   // Initial scroll in 2-column mode: once per conversation, bring the first
@@ -111,7 +171,7 @@ export function BoardList({
   // clamping scrollTop between row boundaries). Never runs on data/polling updates.
   const firstInProgressNumber = partitions.inProgressTasks[0]?.number;
   useLayoutEffect(() => {
-    if (!hasPlan || !isTwoColumn || !partitions.hasPlanTasks) return;
+    if (!isTwoColumn || !partitions.hasPlanTasks) return;
     const scrollEl = planScrollRef.current;
     if (!scrollEl) return;
 
@@ -192,7 +252,12 @@ export function BoardList({
       scrollEl.removeEventListener("pointerdown", markUserScrolled);
       scrollEl.removeEventListener("keydown", markUserScrolled);
     };
-  }, [hasPlan, isTwoColumn, partitions.hasPlanTasks, firstInProgressNumber]);
+  }, [
+    conversation.id,
+    isTwoColumn,
+    partitions.hasPlanTasks,
+    firstInProgressNumber,
+  ]);
 
   useEffect(() => {
     return () => window.clearTimeout(highlightTimerRef.current);
@@ -214,7 +279,8 @@ export function BoardList({
     [partitions.taskByNumber, isTwoColumn, showCompleted, showCancelled],
   );
 
-  useEffect(() => {
+  // A layout effect, so a conversation switch cancels the frame before it runs.
+  useLayoutEffect(() => {
     if (pendingJumpTask === undefined) return;
     const taskNumber = pendingJumpTask;
     const frame = window.requestAnimationFrame(() => {
@@ -317,43 +383,42 @@ export function BoardList({
       <div
         ref={containerRef}
         data-iori-board-main=""
-        className={cn(
-          "flex flex-1 flex-col",
-          hasPlan
-            ? "[@container(min-width:45rem)]:grid [@container(min-width:45rem)]:grid-cols-[minmax(0,3fr)_minmax(22rem,2fr)] [@container(min-width:45rem)]:[@container(min-height:600px)]:min-h-0 [@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden"
-            : "mx-auto w-full max-w-240",
-        )}
+        className="flex flex-1 flex-col [@container(min-width:45rem)]:grid [@container(min-width:45rem)]:grid-cols-[minmax(0,3fr)_minmax(22rem,2fr)] [@container(min-width:45rem)]:[@container(min-height:600px)]:min-h-0 [@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden"
       >
-        {hasPlan && (
-          <BoardPlan
-            scrollRef={planScrollRef}
-            plan={plan}
-            partitions={partitions}
-            activeGroupTaskIds={activeGroupTaskIds}
-            host={host}
-            language={language}
-            t={t}
-            cliNames={cliNames}
-            isTwoColumn={isTwoColumn}
-            highlightedPlanTask={highlightedPlanTask}
-            showCompleted={showCompleted}
-            showCancelled={showCancelled}
-            showActivity={showActivity}
-            className="order-2 border-t border-border [@container(min-width:45rem)]:order-1 [@container(min-width:45rem)]:border-t-0 [@container(min-width:45rem)]:border-r [@container(min-width:45rem)]:border-border [@container(min-width:45rem)]:[@container(min-height:600px)]:min-h-0 [@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden"
-            onToggleCompleted={setShowCompleted}
-            onToggleCancelled={setShowCancelled}
-            onToggleActivity={setShowActivity}
-            onHighlightPlanTask={highlightFromPlan}
-            onHistory={openHistory}
-          />
-        )}
+        <BoardPlan
+          conversationId={conversation.id}
+          scrollRef={planScrollRef}
+          plan={plan}
+          partitions={partitions}
+          activeGroupTaskIds={activeGroupTaskIds}
+          host={host}
+          language={language}
+          t={t}
+          cliNames={cliNames}
+          isTwoColumn={isTwoColumn}
+          highlightedPlanTask={highlightedPlanTask}
+          showCompleted={showCompleted}
+          showCancelled={showCancelled}
+          showActivity={showActivity}
+          className={cn(
+            "order-2 border-t border-border [@container(min-width:45rem)]:order-1 [@container(min-width:45rem)]:border-t-0 [@container(min-width:45rem)]:border-r [@container(min-width:45rem)]:border-border [@container(min-width:45rem)]:[@container(min-height:600px)]:min-h-0 [@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden",
+            !partitions.hasPlanTasks &&
+              !plan?.activity.length &&
+              "hidden [@container(min-width:45rem)]:flex",
+          )}
+          onToggleCompleted={setShowCompleted}
+          onToggleCancelled={setShowCancelled}
+          onToggleActivity={setShowActivity}
+          onHighlightPlanTask={highlightFromPlan}
+          onHistory={openHistory}
+        />
 
         <BoardAgents
+          scrollRef={agentsScrollRef}
           host={host}
           parentCwd={parentCwd}
           conversation={conversation}
           activeParent={activeParent}
-          hasPlan={hasPlan}
           partitions={partitions}
           activeGroups={activeGroups}
           endedGroups={endedGroups}
@@ -364,10 +429,7 @@ export function BoardList({
           cliNames={cliNames}
           highlightedAgentsTask={planOriginTask}
           showFinished={showFinished}
-          className={cn(
-            hasPlan &&
-              "order-1 [@container(min-width:45rem)]:order-2 [@container(min-width:45rem)]:[@container(min-height:600px)]:min-h-0 [@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden",
-          )}
+          className="order-1 [@container(min-width:45rem)]:order-2 [@container(min-width:45rem)]:[@container(min-height:600px)]:min-h-0 [@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-hidden"
           onToggleFinished={setShowFinished}
           onOpenConversation={onOpenConversation}
           onJumpPlanTask={handleJumpPlanTask}
@@ -390,7 +452,12 @@ export function BoardList({
           trigger={history.trigger}
           onRestoreFocus={() => {
             const root = containerRef.current;
-            if (!root) return false;
+            // Closed by a switch: the rows now belong to another conversation.
+            if (
+              !root ||
+              conversationIdRef.current !== history.agent.conversation
+            )
+              return false;
             const agentButton = root.querySelector<HTMLButtonElement>(
               `[data-iori-board-agent="${CSS.escape(history.agent.id)}"] button`,
             );

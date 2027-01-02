@@ -38,6 +38,7 @@
     "entry": { "command": "{command}" },
     "sessionId": "session_id",
     "rules": [
+      { "event": "post_compaction", "ignore": true },
       { "event": "pre_llm_call", "state": "active" },
       { "event": "pre_tool_call", "state": "active", "tool": "tool_name" },
       { "event": "post_tool_call", "toolFinished": true },

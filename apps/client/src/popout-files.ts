@@ -14,6 +14,7 @@ import {
   type DiffOpenRequest,
   type FileHistoryRequest,
   type FileOpenRequest,
+  type GitOpenRequest,
   type OpenFile,
   type WorkspaceSearchRequest,
   type WorkspaceViewKind,
@@ -69,6 +70,7 @@ export type PopoutFilesPayload = FilesAppearance & {
   /** Like `openRequest`, these travel with the payload to the View it opens. */
   fileHistoryRequest?: FileHistoryRequest;
   diffOpenRequest?: DiffOpenRequest;
+  gitOpenRequest?: GitOpenRequest;
 };
 
 type PopoutTarget = Pick<PopoutFilesPayload, "scopeKey" | "tabId" | "panelId">;
@@ -99,6 +101,7 @@ export type MainToPopoutMessage =
   | { kind: "agent-targets"; agentTargets: AgentTarget[] }
   | { kind: "file-history"; request: FileHistoryRequest }
   | { kind: "open-diff"; request: DiffOpenRequest }
+  | { kind: "open-git"; request: GitOpenRequest }
   | ({ kind: "return-to-main" } & PopoutTarget)
   | ({ kind: "close-tab" } & PopoutTarget);
 
@@ -339,6 +342,32 @@ function readDiffOpenRequest(value: unknown): DiffOpenRequest | undefined {
   return present({ tabId, path, baseBranch, id });
 }
 
+const isGitScope = (value: unknown): value is "working" | "branch" =>
+  value === "working" || value === "branch";
+
+function readGitOpenRequest(value: unknown): GitOpenRequest | undefined {
+  if (!isFields(value)) return undefined;
+  const { tabId, scope, baseBranch, commit, id } = value;
+  if (
+    !isText(tabId) ||
+    !isNumber(id) ||
+    !absentOr(scope, isGitScope) ||
+    !absentOr(baseBranch, isText)
+  )
+    return undefined;
+  if (commit === undefined) return present({ tabId, scope, baseBranch, id });
+  if (!isFields(commit)) return undefined;
+  const { hash, parent } = commit;
+  if (!isText(hash) || !absentOr(parent, isText)) return undefined;
+  return present({
+    tabId,
+    scope,
+    baseBranch,
+    commit: present({ hash, parent }),
+    id,
+  });
+}
+
 function readSearchRequest(value: unknown): WorkspaceSearchRequest | undefined {
   if (!isFields(value)) return undefined;
   const { tabId, folder, id } = value;
@@ -398,6 +427,10 @@ function readPayload(value: unknown): PopoutFilesPayload | null {
     value.diffOpenRequest === undefined
       ? undefined
       : readDiffOpenRequest(value.diffOpenRequest);
+  const gitOpenRequest =
+    value.gitOpenRequest === undefined
+      ? undefined
+      : readGitOpenRequest(value.gitOpenRequest);
   const worktrees = readWorktrees(value.worktrees);
   if (
     !isText(scopeKey) ||
@@ -427,6 +460,7 @@ function readPayload(value: unknown): PopoutFilesPayload | null {
     (value.agentTargets !== undefined && !agentTargets) ||
     (value.fileHistoryRequest !== undefined && !fileHistoryRequest) ||
     (value.diffOpenRequest !== undefined && !diffOpenRequest) ||
+    (value.gitOpenRequest !== undefined && !gitOpenRequest) ||
     !worktrees
   )
     return null;
@@ -461,6 +495,7 @@ function readPayload(value: unknown): PopoutFilesPayload | null {
     agentTargets,
     fileHistoryRequest,
     diffOpenRequest,
+    gitOpenRequest,
   });
 }
 
@@ -534,6 +569,10 @@ export function parseMainToPopoutMessage(
     }
     case "open-diff": {
       const request = readDiffOpenRequest(value.request);
+      return request ? { kind, request } : null;
+    }
+    case "open-git": {
+      const request = readGitOpenRequest(value.request);
       return request ? { kind, request } : null;
     }
     case "return-to-main":

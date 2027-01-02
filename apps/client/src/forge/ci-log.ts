@@ -232,7 +232,7 @@ export function findErrorLines(lines: readonly LogLine[]): number[] {
     if (
       line.kind === "error" ||
       FAILURE.test(lineText(line)) ||
-      /^\s*(?:FAIL\s|×\s|(?:error|fatal)(?:\s|:)|[\w./-]+\(\d+,\d+\): error )/iu.test(
+      /^\s*(?:FAIL\s|×\s|(?:error|fatal)(?:\s|:)|[\w./-]+(?:\(\d+,\d+\)|:\d+(?::\d+)?): error(?:\s|:))/iu.test(
         lineText(line),
       )
     )

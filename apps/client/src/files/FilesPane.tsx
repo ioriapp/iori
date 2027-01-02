@@ -150,6 +150,7 @@ import { useLazySurface } from "./use-lazy-surface.tsx";
 import { ImageSurface } from "./ImageSurface.tsx";
 import { useReadingConnected } from "../reading/useConnectionRetry.ts";
 import { ReadingError } from "../reading/ReadingError.tsx";
+import type { TextPosition } from "../reading/TextRows.tsx";
 import { ReadingEmpty, ReadingLoading } from "../reading/ReadingStates.tsx";
 import {
   HorizontalTabScrollbar,
@@ -520,6 +521,30 @@ function FilesWorkspace({
   );
   const tree = useRef<FileTreeHandle>(null);
   const editorRef = useRef<CodeEditorHandle>(null);
+  const lastControls = useRef<{
+    info: FileInfo;
+    markdown: boolean;
+    markdownLabel: string;
+    tooLarge: boolean;
+    rendered: boolean;
+    source: boolean;
+    editable: boolean;
+    textual: boolean;
+  }>(undefined);
+  const lastInfoBar = useRef<
+    Omit<
+      React.ComponentProps<typeof FileInfoBar>,
+      "locale" | "onProperties"
+    > & {
+      /** Shown since an earlier file, so it does not wait for this one's rows. */
+      kept: boolean;
+    }
+  >(undefined);
+  const lastSurface = useRef<{
+    kind: "editor" | "text" | "image";
+    info: FileInfo;
+    position: FilePosition;
+  }>(undefined);
   const { measure, direct } = useFilesToolbar(isMobile);
   const openAfterMenu = useRef<() => void>(undefined);
   useEffect(() => {
@@ -1874,8 +1899,26 @@ function FilesWorkspace({
     </>
   );
 
+  const waiting =
+    connected && Boolean(active) && !infoError && (!current || !position);
+  // While the next file is being read, its header and information bar keep the
+  // controls of the last file in place, disabled.
+  if (current && position)
+    lastControls.current = {
+      info: current,
+      markdown,
+      markdownLabel,
+      tooLarge,
+      rendered: Boolean(rendered),
+      source: Boolean(position.source),
+      editable: canEditText,
+      textual,
+    };
+  else if (!waiting) lastControls.current = undefined;
+  const controls = lastControls.current;
+
   // Reserve the status width so autosave cannot move the toolbar to a new line.
-  const savingStatus = canEditText && (
+  const savingStatus = controls?.editable && (
     <span
       className={cn(
         "px-1.5 text-2xs text-muted-foreground",
@@ -1888,12 +1931,13 @@ function FilesWorkspace({
   );
   const sourceControls = (
     <>
-      {canEditText && coarsePointer && (
+      {controls?.editable && coarsePointer && (
         <Button
           variant={mobileEditing ? "secondary" : "ghost"}
           className="gap-1 px-2"
           data-iori-action="file-toggle-edit"
           aria-pressed={mobileEditing}
+          disabled={waiting}
           onClick={() => {
             if (mobileEditing) {
               void editorRef.current?.save(false);
@@ -1916,13 +1960,14 @@ function FilesWorkspace({
           )}
         </Button>
       )}
-      {textual && !rendered && (
+      {controls?.textual && !controls.rendered && (
         <Button
           variant="ghost"
           size="icon"
           className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
           data-iori-action="file-wrap"
           aria-pressed={wrap}
+          disabled={waiting}
           aria-label={t("Wrap lines")}
           title={t("Wrap lines")}
           onClick={() => update({ filesWrap: !wrap })}
@@ -1974,7 +2019,7 @@ function FilesWorkspace({
           )}
         </nav>
       </PathMenu>
-      {markdown ? (
+      {controls?.markdown ? (
         // Keep the shared toolbar on the first line when editing controls wrap.
         <div className="ml-auto flex flex-wrap items-center justify-end gap-x-1 empty:hidden @max-lg/file-header:order-last @max-lg/file-header:basis-full">
           {savingStatus}
@@ -1986,20 +2031,21 @@ function FilesWorkspace({
       <div
         className={cn(
           "ml-auto flex max-w-full flex-wrap items-center justify-end gap-x-1",
-          markdown && "min-h-9 mobile:min-h-11 pointer-coarse:min-h-11",
+          controls?.markdown &&
+            "min-h-9 mobile:min-h-11 pointer-coarse:min-h-11",
         )}
       >
-        {!markdown && sourceControls}
-        {markdown && (
+        {!controls?.markdown && sourceControls}
+        {controls?.markdown && (
           <Button
             variant="ghost"
             size="icon"
             className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
             data-iori-action="markdown-source"
-            aria-pressed={Boolean(position?.source) || tooLarge}
-            disabled={tooLarge || !position}
-            title={markdownLabel}
-            aria-label={markdownLabel}
+            aria-pressed={controls.source || controls.tooLarge}
+            disabled={waiting || controls.tooLarge || !position}
+            title={controls.markdownLabel}
+            aria-label={controls.markdownLabel}
             onClick={() => {
               const toggle = () => {
                 if (position?.source) setJumpRequest(undefined);
@@ -2014,7 +2060,7 @@ function FilesWorkspace({
                         ...value,
                         source: true,
                         ...(jump
-                          ? sourceJumpPosition(jump, current.lineCount)
+                          ? sourceJumpPosition(jump, current?.lineCount)
                           : {
                               top: Math.max(0, value.markdown.line - 1),
                               selection: undefined,
@@ -2027,31 +2073,37 @@ function FilesWorkspace({
               else toggle();
             }}
           >
-            {position?.source || tooLarge ? <Eye /> : <Code />}
+            {controls.source || controls.tooLarge ? <Eye /> : <Code />}
           </Button>
         )}
-        {onFileHistory && current && (
+        {onFileHistory && controls && (
           <Button
             variant="ghost"
             size="icon"
             data-iori-action="file-history"
             aria-label={t("File history")}
             title={t("File history")}
-            onClick={() => onFileHistory(current.absolutePath)}
+            disabled={waiting}
+            onClick={() => current && onFileHistory(current.absolutePath)}
           >
             <History />
           </Button>
         )}
-        {current?.kind === "image" && (
-          <div ref={setImageTools} className="ml-auto max-w-full" />
+        {controls?.info.kind === "image" && (
+          <div
+            ref={setImageTools}
+            inert={waiting}
+            className="ml-auto max-w-full"
+          />
         )}
-        {textual && (
+        {controls?.textual && (
           <Button
             variant="ghost"
             size="icon"
             data-iori-action="open-find"
             aria-label={t("Find")}
             title={shortcutTitle(t, t("Find"), "Ctrl+F")}
+            disabled={waiting}
             onClick={() => request("find")}
           >
             <Search />
@@ -2073,7 +2125,137 @@ function FilesWorkspace({
       {infoError.message}
     </ReadingError>
   );
+  // Files of one kind share a surface. While the next file is being read, the
+  // last surface stays mounted but hidden, without its callbacks or requests.
+  if (current && position) {
+    const kind =
+      canEditText && CodeEditorSurface
+        ? "editor"
+        : current.kind === "image"
+          ? "image"
+          : readOnlyFallback
+            ? "text"
+            : undefined;
+    lastSurface.current = kind && { kind, info: current, position };
+  } else if (!waiting) lastSurface.current = undefined;
+  const shownSurface = lastSurface.current;
+  const surfaceKind = shownSurface?.kind;
+  // A late scroll or search result must not move another file's position.
+  const surfaceKey =
+    shownSurface && positionKey(hostKey, root, shownSurface.info.path);
+  const onSurfacePosition = (value: TextPosition) => {
+    if (latest.current?.key === surfaceKey)
+      updatePosition((current) => ({ ...current, ...value }));
+  };
+  let surface: React.ReactNode = null;
   let body: React.ReactNode = null;
+  if (shownSurface && surfaceKind === "editor" && CodeEditorSurface)
+    surface = (
+      <CodeEditorSurface
+        handle={editorRef}
+        suspended={waiting}
+        transport={transport}
+        root={root}
+        info={shownSurface.info}
+        refresh={readRefresh}
+        position={shownSurface.position}
+        onPosition={onSurfacePosition}
+        wrap={wrap}
+        locale={locale}
+        editing={!coarsePointer || mobileEditing}
+        onEditingChange={(next) => {
+          if (coarsePointer) setMobileEditing(next);
+        }}
+        findRequest={findRequest}
+        replaceRequest={replaceRequest}
+        goToRequest={goToRequest}
+        jumpRequest={waiting ? undefined : jump}
+        extraActions={menuActions}
+        saveFile={(params) =>
+          transport.request("files.write", {
+            root,
+            path: shownSurface.info.path,
+            ...params,
+          })
+        }
+        onFileInfo={setEditorInfo}
+        onReloadReplacement={
+          replacement === undefined
+            ? undefined
+            : () => {
+                setEditorStatus(undefined);
+                setInfo(replacement ?? undefined);
+                setReplacement(undefined);
+              }
+        }
+        onSaved={(result, lineCount) => {
+          if (result.sizeBytes > MAX_EDIT_BYTES) setEditorStatus(undefined);
+          setReplacement(undefined);
+          setInfoError(undefined);
+          setInfo((prev) =>
+            prev && prev.path === shownSurface.info.path
+              ? {
+                  ...prev,
+                  revision: result.revision,
+                  sizeBytes: result.sizeBytes,
+                  lineCount,
+                  modifiedAtMs: result.modifiedAtMs,
+                }
+              : prev,
+          );
+          setGitStatusRequest((value) => value + 1);
+        }}
+        onStatusChange={setEditorStatus}
+        onFallbackReadOnly={(reason) =>
+          setFallbackReadOnly({
+            reason,
+            path: shownSurface.info.path,
+            revision: shownSurface.info.revision,
+          })
+        }
+      />
+    );
+  else if (shownSurface && surfaceKind === "text")
+    surface = (
+      <TextSurface
+        onLanguage={waiting ? undefined : setReadLanguage}
+        jumpRequest={waiting ? undefined : jump}
+        transport={transport}
+        root={root}
+        info={shownSurface.info}
+        refresh={readRefresh}
+        position={shownSurface.position}
+        onPosition={onSurfacePosition}
+        wrap={wrap}
+        locale={locale}
+        findRequest={findRequest}
+        goToRequest={goToRequest}
+        extraActions={menuActions}
+      />
+    );
+  else if (shownSurface && surfaceKind === "image") {
+    surface = (
+      <ImageSurface
+        toolsContainer={imageTools}
+        onDimensionsChange={waiting ? undefined : setDimensions}
+        transport={transport}
+        root={root}
+        info={shownSurface.info}
+        refresh={readRefresh}
+        locale={locale}
+      />
+    );
+    if (fileActions(shownSurface.info.path).length)
+      surface = (
+        <PathMenu
+          locale={locale}
+          path={shownSurface.info.absolutePath}
+          actions={menuActions}
+        >
+          <div className="flex min-h-0 flex-1 flex-col">{surface}</div>
+        </PathMenu>
+      );
+  }
   if (!connected && (!current || !position))
     body = <ReadingEmpty title={t("Disconnected")} />;
   else if (!active)
@@ -2112,75 +2294,7 @@ function FilesWorkspace({
       />
     );
   else if (rendered) body = markdownFallback;
-  else if (canEditText && CodeEditorSurface)
-    body = (
-      <CodeEditorSurface
-        key={active}
-        handle={editorRef}
-        transport={transport}
-        root={root}
-        info={current}
-        refresh={readRefresh}
-        position={position}
-        onPosition={(value) =>
-          updatePosition((current) => ({ ...current, ...value }))
-        }
-        wrap={wrap}
-        locale={locale}
-        editing={!coarsePointer || mobileEditing}
-        onEditingChange={(next) => {
-          if (coarsePointer) setMobileEditing(next);
-        }}
-        findRequest={findRequest}
-        replaceRequest={replaceRequest}
-        goToRequest={goToRequest}
-        jumpRequest={jump}
-        extraActions={menuActions}
-        saveFile={(params) =>
-          transport.request("files.write", {
-            root,
-            path: current.path,
-            ...params,
-          })
-        }
-        onFileInfo={setEditorInfo}
-        onReloadReplacement={
-          replacement === undefined
-            ? undefined
-            : () => {
-                setEditorStatus(undefined);
-                setInfo(replacement ?? undefined);
-                setReplacement(undefined);
-              }
-        }
-        onSaved={(result, lineCount) => {
-          if (result.sizeBytes > MAX_EDIT_BYTES) setEditorStatus(undefined);
-          setReplacement(undefined);
-          setInfoError(undefined);
-          setInfo((prev) =>
-            prev && prev.path === current.path
-              ? {
-                  ...prev,
-                  revision: result.revision,
-                  sizeBytes: result.sizeBytes,
-                  lineCount,
-                  modifiedAtMs: result.modifiedAtMs,
-                }
-              : prev,
-          );
-          setGitStatusRequest((value) => value + 1);
-        }}
-        onStatusChange={setEditorStatus}
-        onFallbackReadOnly={(reason) =>
-          setFallbackReadOnly({
-            reason,
-            path: current.path,
-            revision: current.revision,
-          })
-        }
-      />
-    );
-  else if (canEditText) body = editorFallback;
+  else if (canEditText) body = surface ? null : editorFallback;
   else if (current.kind === "text" && current.lineCount === 0)
     body = <ReadingEmpty title={t("This file is empty")} state="empty-file" />;
   else if (current.kind === "text")
@@ -2207,39 +2321,9 @@ function FilesWorkspace({
             </span>
           </div>
         )}
-        <TextSurface
-          onLanguage={setReadLanguage}
-          key={active}
-          jumpRequest={jump}
-          transport={transport}
-          root={root}
-          info={current}
-          refresh={readRefresh}
-          position={position}
-          onPosition={(value) =>
-            updatePosition((current) => ({ ...current, ...value }))
-          }
-          wrap={wrap}
-          locale={locale}
-          findRequest={findRequest}
-          goToRequest={goToRequest}
-          extraActions={menuActions}
-        />
       </>
     );
-  else if (current.kind === "image")
-    body = (
-      <ImageSurface
-        key={active}
-        toolsContainer={imageTools}
-        onDimensionsChange={setDimensions}
-        transport={transport}
-        root={root}
-        info={current}
-        refresh={readRefresh}
-        locale={locale}
-      />
-    );
+  else if (current.kind === "image") body = null;
   else if (current.kind === "symlink")
     body = (
       <ReadingEmpty
@@ -2300,14 +2384,40 @@ function FilesWorkspace({
       </div>
     );
 
+  if (surface)
+    body = (
+      <>
+        {body}
+        <div key="surface" className={waiting ? "hidden" : "contents"}>
+          {surface}
+        </div>
+      </>
+    );
+
   const editorFile =
     canEditText && editorInfo?.path === active ? editorInfo : undefined;
-  const showInfoBar =
-    current &&
-    position &&
-    current.kind !== "directory" &&
-    current.kind !== "symlink" &&
-    (!canEditText || editorFile);
+  // The bar also stays while the editor opens the next file's contents.
+  const infoReady = current && position && (!canEditText || editorFile);
+  if (infoReady) {
+    const last = lastInfoBar.current;
+    lastInfoBar.current =
+      current.kind === "directory" || current.kind === "symlink"
+        ? undefined
+        : {
+            info: current,
+            cursor: editorStatus?.editing ? editorFile?.cursor : undefined,
+            encoding: editorFile?.encoding ?? readText?.encoding,
+            eol: editorFile?.eol ?? readText?.eol,
+            language:
+              editorFile?.language ?? readLanguage ?? readText?.language,
+            dimensions,
+            kept:
+              last !== undefined &&
+              (last.kept || last.info.path !== current.path),
+          };
+  } else if (!waiting && !(current && canEditText))
+    lastInfoBar.current = undefined;
+  const infoBar = lastInfoBar.current;
   const detail = (
     <>
       {header}
@@ -2332,6 +2442,7 @@ function FilesWorkspace({
       >
         {current &&
         current.kind !== "text" &&
+        current.kind !== "image" &&
         current.kind !== "symlink" &&
         fileActions(current.path).length ? (
           <PathMenu
@@ -2345,26 +2456,27 @@ function FilesWorkspace({
           body
         )}
       </div>
-      {showInfoBar && (
+      {active && infoBar && (
         <div
           className={cn(
             "min-w-0 shrink-0 peer-has-[[data-centered=true]]/body:hidden",
-            rendered &&
-              "peer-not-has-[[data-iori-part=markdown-rendered]]/body:hidden",
-            readOnlyFallback && "peer-not-has-[[data-iori-row]]/body:hidden",
+            !infoBar.kept &&
+              infoReady &&
+              (rendered
+                ? "peer-not-has-[[data-iori-part=markdown-rendered]]/body:hidden"
+                : readOnlyFallback &&
+                  "peer-not-has-[[data-iori-row]]/body:hidden"),
           )}
         >
           <FileInfoBar
-            info={current}
+            info={infoBar.info}
             locale={locale}
-            cursor={editorStatus?.editing ? editorFile?.cursor : undefined}
-            encoding={editorFile?.encoding ?? readText?.encoding}
-            eol={editorFile?.eol ?? readText?.eol}
-            language={
-              editorFile?.language ?? readLanguage ?? readText?.language
-            }
-            dimensions={dimensions}
-            onProperties={(trigger) => showProperties(current.path, trigger)}
+            cursor={infoBar.cursor}
+            encoding={infoBar.encoding}
+            eol={infoBar.eol}
+            language={infoBar.language}
+            dimensions={infoBar.dimensions}
+            onProperties={(trigger) => showProperties(active, trigger)}
           />
         </div>
       )}

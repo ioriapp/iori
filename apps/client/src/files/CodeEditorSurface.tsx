@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -155,6 +156,8 @@ export type CodeEditorSurfaceProps = {
   transport: ReadingTransport;
   root: string;
   info: FileInfo;
+  /** Another file is being opened: drop this file's buffer, keep the editor. */
+  suspended?: boolean;
   position: TextPosition;
   onPosition: (value: TextPosition) => void;
   wrap: boolean;
@@ -317,6 +320,13 @@ async function readFullEditableFile(
   throw new ReadError("read_failed");
 }
 
+function needsRead(info: FileInfo): boolean {
+  return (
+    info.sizeBytes !== 0 &&
+    !(info.sizeBytes !== undefined && info.sizeBytes > MAX_EDIT_BYTES)
+  );
+}
+
 function fileNameOf(path: string): string {
   const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   return slash < 0 ? path : path.slice(slash + 1);
@@ -462,6 +472,7 @@ export function CodeEditorSurface({
   transport,
   root,
   info,
+  suspended = false,
   position,
   onPosition,
   wrap,
@@ -483,11 +494,7 @@ export function CodeEditorSurface({
 }: CodeEditorSurfaceProps) {
   const t = translator(locale);
 
-  const [loading, setLoading] = useState(
-    () =>
-      info.sizeBytes !== 0 &&
-      !(info.sizeBytes !== undefined && info.sizeBytes > MAX_EDIT_BYTES),
-  );
+  const [loading, setLoading] = useState(() => needsRead(info));
   const [loadError, setLoadError] = useState<string>();
   const [loaded, setLoaded] = useState(false);
   const [editingState, setEditingState] = useState(editing);
@@ -608,6 +615,8 @@ export function CodeEditorSurface({
   const autosaveTimerRef = useRef<number | undefined>(undefined);
   const inFlightSaveRef = useRef<Promise<boolean> | null>(null);
   const editVersion = useRef(0);
+  // Changes whenever the surface leaves a file, so late responses are dropped.
+  const fileSessionRef = useRef(0);
   const readAbortRef = useRef<AbortController | null>(null);
   const lineAnchorRef = useRef<number | undefined>(undefined);
   const scrollRafRef = useRef<number | undefined>(undefined);
@@ -680,6 +689,7 @@ export function CodeEditorSurface({
 
   // Report status transitions to parent.
   useEffect(() => {
+    if (suspended) return;
     onStatusChange?.({
       dirty,
       saving,
@@ -688,7 +698,16 @@ export function CodeEditorSurface({
       editing: editingState,
       readOnly: !editingState,
     });
-  }, [onStatusChange, dirty, saving, conflict, saveError, editingState]);
+  }, [
+    onStatusChange,
+    info.path,
+    suspended,
+    dirty,
+    saving,
+    conflict,
+    saveError,
+    editingState,
+  ]);
 
   const scheduleAutosaveRef = useRef<() => void>(() => {});
   const loadFromHostRef = useRef<
@@ -702,8 +721,11 @@ export function CodeEditorSurface({
   const performSave = useCallback(
     async (force = false): Promise<boolean> => {
       clearAutosaveTimer();
+      const session = fileSessionRef.current;
       while (inFlightSaveRef.current) {
-        if (!(await inFlightSaveRef.current) && !force) return false;
+        const saved = await inFlightSaveRef.current;
+        if (session !== fileSessionRef.current) return false;
+        if (!saved && !force) return false;
       }
       const view = viewRef.current;
       if (!view || !loadedRef.current) return false;
@@ -740,6 +762,7 @@ export function CodeEditorSurface({
                 ? { expectedRevision: previousRevision }
                 : {}),
           });
+          if (session !== fileSessionRef.current) return true;
           // A replacement may have been reported after the Host wrote this
           // version but before we received its response.
           if (!force && conflictRef.current) return false;
@@ -787,6 +810,7 @@ export function CodeEditorSurface({
           }
           return true;
         } catch (error) {
+          if (session !== fileSessionRef.current) return false;
           if (error instanceof ReadError && error.code === "file_conflict") {
             markConflict();
             return false;
@@ -803,9 +827,11 @@ export function CodeEditorSurface({
           setSaveError(message);
           return false;
         } finally {
-          savingRef.current = false;
-          setSaving(false);
-          inFlightSaveRef.current = null;
+          if (session === fileSessionRef.current) {
+            savingRef.current = false;
+            setSaving(false);
+            inFlightSaveRef.current = null;
+          }
         }
       })();
 
@@ -815,6 +841,7 @@ export function CodeEditorSurface({
       // flush the newer text as well when not in conflict.
       if (
         ok &&
+        session === fileSessionRef.current &&
         !conflictRef.current &&
         viewRef.current &&
         viewRef.current.state.doc.toString() !== savedTextRef.current
@@ -1198,11 +1225,7 @@ export function CodeEditorSurface({
     ],
   );
 
-  // Mount CodeMirror EditorView once per file path.
-  useEffect(() => {
-    const container = hostRef.current;
-    if (!container) return;
-
+  const createEditorState = () => {
     const extensions: Extension[] = [
       lineNumbers({
         domEventHandlers: {
@@ -1380,8 +1403,14 @@ export function CodeEditorSurface({
       }),
     ];
 
-    const state = EditorState.create({ doc: "", extensions });
-    const view = new EditorView({ state, parent: container });
+    return EditorState.create({ doc: "", extensions });
+  };
+
+  // One EditorView serves every file shown in this surface.
+  useLayoutEffect(() => {
+    const container = hostRef.current;
+    if (!container) return;
+    const view = new EditorView({ parent: container });
     viewRef.current = view;
 
     const handleScroll = () => {
@@ -1431,45 +1460,109 @@ export function CodeEditorSurface({
 
     return () => {
       resize.disconnect();
+      view.scrollDOM.removeEventListener("scroll", handleScroll);
+      view.destroy();
+      viewRef.current = null;
+    };
+  }, []);
+
+  // Drop everything that belongs to the previous file. Runs before paint, so its
+  // text, timers and errors never reach the next file.
+  const resetForFile = () => {
+    savedTextRef.current = "";
+    savedRevisionRef.current = info.revision;
+    appliedJumpIdRef.current = undefined;
+    hasBomRef.current = false;
+    eolRef.current = "\n";
+    mixedEolRef.current = false;
+    dirtyRef.current = false;
+    savingRef.current = false;
+    conflictRef.current = false;
+    saveErrorRef.current = undefined;
+    inFlightSaveRef.current = null;
+    lineAnchorRef.current = undefined;
+    fallbackSentRef.current = false;
+    initialTopAppliedRef.current = false;
+    findTopSpaceRef.current = 0;
+    findOpenRef.current = false;
+    editingRef.current = editing;
+    findStateRef.current = {
+      query: position.query,
+      replace: "",
+      caseSensitive: false,
+      wholeWord: false,
+      regexp: false,
+    };
+    setLoading(!suspended && needsRead(info));
+    setLoadError(undefined);
+    setLoaded(false);
+    setEditingState(editing);
+    setDirty(false);
+    setSaving(false);
+    setConflict(false);
+    setDiffText(undefined);
+    setSaveError(undefined);
+    setGoToOpen(false);
+    setFindOpen(false);
+    setReplaceOpen(false);
+    setFindQuery(position.query);
+    setReplaceText("");
+    setCaseSensitive(false);
+    setWholeWord(false);
+    setRegexp(false);
+    setFindSummary({ kind: "empty" });
+    setFindFocusRequest({ target: "find", seq: 0 });
+    setDocLineCount(1);
+    setContextSnapshot({ hasText: false, hasLineSelection: false });
+    const view = viewRef.current;
+    if (!view) return;
+    // setState restores the focus it finds; the next file must not inherit it.
+    if (view.hasFocus) view.contentDOM.blur();
+    view.setState(createEditorState());
+  };
+
+  // Start the file, or only discard the last one while the next is awaited.
+  useLayoutEffect(() => {
+    resetForFile();
+    if (!suspended)
+      void loadFromHost({
+        preserveView: false,
+        clearConflict: true,
+        emptyFastPath: true,
+      });
+    return () => {
+      fileSessionRef.current += 1;
+      loadedRef.current = false;
       clearAutosaveTimer();
       readAbortRef.current?.abort();
+      readAbortRef.current = null;
       if (scrollRafRef.current !== undefined) {
         window.cancelAnimationFrame(scrollRafRef.current);
         scrollRafRef.current = undefined;
       }
-      view.scrollDOM.removeEventListener("scroll", handleScroll);
-      view.destroy();
-      viewRef.current = null;
-      loadedRef.current = false;
-      initialTopAppliedRef.current = false;
-      fallbackSentRef.current = false;
-      findTopSpaceRef.current = 0;
-      findOpenRef.current = false;
-      setFindOpen(false);
     };
-    // Editor instance belongs to one root + file path.
-  }, [root, info.path]);
+    // External revisions of the same file are handled below.
+  }, [root, info.path, suspended]);
 
-  // Initial load for this file.
-  useEffect(() => {
-    void loadFromHost({
-      preserveView: false,
-      clearConflict: true,
-      emptyFastPath: true,
-    });
-    // Only run when root or path changes; external revisions are handled below.
-  }, [root, info.path]);
+  // The browser gives a shown scroller its old offset back, which belongs to the
+  // previous file. A saved place below the first line is scrolled to on load.
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (!view || !loaded || latestPositionRef.current.top > 0) return;
+    view.scrollDOM.scrollTop = 0;
+    view.scrollDOM.scrollLeft = 0;
+  }, [info.path, loaded]);
 
   // Retry initial load on reconnect / refresh signal if load failed.
   useEffect(() => {
-    if (refresh > 0 && loadError && !loadedRef.current) {
+    if (refresh > 0 && loadError && !loadedRef.current && !suspended) {
       void loadFromHost({
         preserveView: false,
         clearConflict: false,
         emptyFastPath: true,
       });
     }
-  }, [refresh, loadError, loadFromHost]);
+  }, [refresh, loadError, suspended, loadFromHost]);
 
   // External revision updates from file watcher.
   useEffect(() => {
@@ -1526,7 +1619,7 @@ export function CodeEditorSurface({
       viewRef.current.dispatch({ effects: setSearchQuery.of(sq) });
       setFindSummary(computeSearchMatchSummary(viewRef.current.state, sq));
     }
-  }, [loaded, position.query, applySearchState]);
+  }, [info.path, loaded, position.query, applySearchState]);
 
   // Sync selected line range decoration (from gutter selection or jump-to-line).
   useEffect(() => {
@@ -1535,7 +1628,7 @@ export function CodeEditorSurface({
     view.dispatch({
       effects: setSelectedLinesEffect.of(position.selection),
     });
-  }, [position.selection, loaded]);
+  }, [info.path, position.selection, loaded]);
 
   // Reconfigure line wrapping.
   useEffect(() => {
@@ -1559,7 +1652,8 @@ export function CodeEditorSurface({
     });
   }, [locale]);
 
-  // Lazy-load language grammar by filename.
+  // Lazy-load language grammar by filename. Each file starts from a new state,
+  // so apply it again even when the language is the same.
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
@@ -1582,19 +1676,20 @@ export function CodeEditorSurface({
     return () => {
       cancelled = true;
     };
-  }, [language]);
+  }, [language, root, info.path, suspended]);
 
-  // Respond to external find / replace / go-to-line triggers.
+  // Respond to external find / replace / go-to-line triggers. Counts that change
+  // with the file are not new requests, so they are dropped while suspended.
   useEffect(() => {
-    if (findRequest > 0) openFind(false);
+    if (findRequest > 0 && !suspended) openFind(false);
   }, [findRequest, openFind]);
 
   useEffect(() => {
-    if (replaceRequest > 0) openFind(true);
+    if (replaceRequest > 0 && !suspended) openFind(true);
   }, [replaceRequest, openFind]);
 
   useEffect(() => {
-    if (goToRequest > 0) openGoTo();
+    if (goToRequest > 0 && !suspended) openGoTo();
   }, [goToRequest, openGoTo]);
 
   useEffect(() => {
@@ -1602,7 +1697,7 @@ export function CodeEditorSurface({
       appliedJumpIdRef.current = jumpRequest.id;
       goToLine(jumpRequest.line, jumpRequest.endLine);
     }
-  }, [jumpRequest, loaded, goToLine]);
+  }, [info.path, jumpRequest, loaded, goToLine]);
 
   useEffect(() => {
     if (goToOpen) {

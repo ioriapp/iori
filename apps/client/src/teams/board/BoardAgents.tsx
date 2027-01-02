@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { Terminal, Users } from "lucide-react";
 import type {
   BoardAgent,
@@ -7,7 +8,6 @@ import type {
   TerminalSummary,
 } from "@iori/protocol";
 import { cn } from "cn";
-import { CliIcon } from "../../CliIcon.tsx";
 import { isStalledCliStatus } from "../../CliStatus.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import {
@@ -17,11 +17,12 @@ import {
   CollapsibleTrigger,
 } from "../../components/ui/collapsible.tsx";
 import { ItemButton } from "../../components/ui/item-button.tsx";
+import type { GitOpenOptions } from "../../workspace-panel.tsx";
 import { childFailure, elapsedTime, endedSummary } from "../board-i18n.ts";
 import { TaskStatus } from "../history/TaskHistoryStatus.tsx";
 import type { OpenTeamTerminal } from "../TaskHistory.tsx";
 import { useBoardActivity } from "../use-board-activity.ts";
-import { BoardAgentRow } from "./BoardAgentRow.tsx";
+import { BoardAgentRow, ExecutionLine } from "./BoardAgentRow.tsx";
 import {
   orchestratorState,
   type BoardPlanPartitions,
@@ -82,7 +83,7 @@ function OrchestratorRow({
   return (
     <div
       data-iori-board-orchestrator={parentId}
-      className="flex min-w-0 items-start gap-2 border-b border-border px-1.5 pt-1 pb-2.5"
+      className="flex min-w-0 items-start gap-2 px-1.5 pt-1 pb-2"
     >
       <span className="flex h-6 w-3.5 shrink-0 items-center justify-center mobile:h-touch pointer-coarse:h-touch">
         <TaskStatus t={t} iconOnly status={state} />
@@ -93,22 +94,8 @@ function OrchestratorRow({
             kind="row"
             title={openLabel}
             onClick={() => onOpenConversation(parentId)}
-            className="min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-xs text-left hover:underline hover:underline-offset-3 mobile:min-h-touch pointer-coarse:min-h-touch"
+            className="-ml-1 min-h-6 min-w-0 flex-1 items-center gap-1.5 rounded-xs px-1 text-left hover:bg-muted/70 mobile:min-h-touch pointer-coarse:min-h-touch"
           >
-            {activeParent?.cli && (
-              <>
-                <span className="inline-flex shrink-0 items-center gap-1 text-2xs text-muted-foreground">
-                  <CliIcon hostKey={host} cli={activeParent.cli} size={12} />
-                  <span className="truncate">{activeParent.cli.name}</span>
-                </span>
-                <span
-                  aria-hidden="true"
-                  className="shrink-0 text-2xs text-muted-foreground/60"
-                >
-                  ·
-                </span>
-              </>
-            )}
             <strong className="min-w-0 truncate text-xs font-medium text-foreground">
               Orchestrator
             </strong>
@@ -133,6 +120,13 @@ function OrchestratorRow({
             </Button>
           </div>
         </div>
+        <ExecutionLine
+          host={host}
+          cli={activeParent?.cli}
+          model={activeParent?.teamParentCandidate?.model}
+          effort={activeParent?.teamParentCandidate?.effort}
+          t={t}
+        />
         <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span
             title={statusSummary}
@@ -190,11 +184,11 @@ function OrchestratorRow({
 }
 
 export function BoardAgents({
+  scrollRef,
   host,
   parentCwd,
   conversation,
   activeParent,
-  hasPlan,
   partitions,
   activeGroups,
   endedGroups,
@@ -215,11 +209,11 @@ export function BoardAgents({
   onOpenGit,
   onStopChild,
 }: {
+  scrollRef: RefObject<HTMLDivElement | null>;
   host: string;
   parentCwd: string;
   conversation: BoardConversation;
   activeParent?: TerminalSummary;
-  hasPlan: boolean;
   partitions: BoardPlanPartitions;
   activeGroups: GroupedBoardAgent[];
   endedGroups: GroupedBoardAgent[];
@@ -237,7 +231,7 @@ export function BoardAgents({
   onHighlightPlanTask: (taskNumber: number | undefined) => void;
   onHistory: (agent: BoardAgent, trigger: HTMLButtonElement) => void;
   onOpenTerminal: OpenTeamTerminal;
-  onOpenGit: (cwd: string) => void;
+  onOpenGit: (cwd: string, options?: GitOpenOptions) => void;
   onStopChild?: (child: ChildSummary, taskId: string) => void;
 }) {
   const activePlanNumbers = new Set<number>();
@@ -257,13 +251,12 @@ export function BoardAgents({
         : undefined;
     return (
       <BoardAgentRow
-        key={group.taskId}
+        key={`${conversation.id}:${group.taskId}`}
         host={host}
         parentCwd={parentCwd}
         group={group}
         planTask={planTask}
         hasPlanTasks={partitions.hasPlanTasks}
-        showTaskLink={hasPlan}
         highlighted={
           planTask !== undefined && highlightedAgentsTask === planTask.number
         }
@@ -288,21 +281,11 @@ export function BoardAgents({
     <section
       data-iori-board-agents=""
       className={cn(
-        "flex min-w-0 flex-col",
-        hasPlan
-          ? "px-4 pt-3 pb-6 @3xl:px-6 [@container(min-width:45rem)]:p-0"
-          : "px-4 pt-3 pb-6 @3xl:px-6",
+        "flex min-w-0 flex-col px-4 pt-3 pb-6 @3xl:px-6 [@container(min-width:45rem)]:p-0",
         className,
       )}
     >
-      <div
-        className={cn(
-          "flex shrink-0 items-center justify-between gap-2 bg-background pb-2",
-          hasPlan
-            ? "mb-1 [@container(min-width:45rem)]:mb-0 [@container(min-width:45rem)]:border-b [@container(min-width:45rem)]:border-border-subtle [@container(min-width:45rem)]:px-4 [@container(min-width:45rem)]:pt-3 @3xl:[@container(min-width:45rem)]:pr-6"
-            : "mb-1",
-        )}
-      >
+      <div className="mb-1 flex shrink-0 items-center justify-between gap-2 bg-background pb-2 [@container(min-width:45rem)]:mb-0 [@container(min-width:45rem)]:px-4 [@container(min-width:45rem)]:pt-3 @3xl:[@container(min-width:45rem)]:pr-6">
         <h2 className="flex items-center gap-1.5 font-heading text-xs font-semibold text-muted-foreground">
           <Users className="size-3.5" aria-hidden="true" />
           <span>Agents</span>
@@ -313,12 +296,11 @@ export function BoardAgents({
       </div>
 
       <div
-        className={cn(
-          hasPlan &&
-            "[@container(min-width:45rem)]:px-4 [@container(min-width:45rem)]:pt-1 [@container(min-width:45rem)]:pb-6 @3xl:[@container(min-width:45rem)]:pr-6 [@container(min-width:45rem)]:[@container(min-height:600px)]:min-h-0 [@container(min-width:45rem)]:[@container(min-height:600px)]:flex-1 [@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-y-auto [@container(min-width:45rem)]:[@container(min-height:600px)]:[scrollbar-gutter:stable]",
-        )}
+        ref={scrollRef}
+        className="[@container(min-width:45rem)]:px-4 [@container(min-width:45rem)]:pt-1 [@container(min-width:45rem)]:pb-6 @3xl:[@container(min-width:45rem)]:pr-6 [@container(min-width:45rem)]:[@container(min-height:600px)]:min-h-0 [@container(min-width:45rem)]:[@container(min-height:600px)]:flex-1 [@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-y-auto [@container(min-width:45rem)]:[@container(min-height:600px)]:[scrollbar-gutter:stable]"
       >
         <OrchestratorRow
+          key={conversation.id}
           host={host}
           conversation={conversation}
           activeParent={activeParent}
@@ -330,17 +312,7 @@ export function BoardAgents({
           onHighlightPlanTask={onHighlightPlanTask}
         />
 
-        {activeGroups.length > 0 && (
-          <div className="divide-y divide-border-subtle">
-            {activeGroups.map(renderGroup)}
-          </div>
-        )}
-
-        {!hasPlan && activeGroups.length === 0 && endedGroups.length === 0 && (
-          <p className="py-4 text-xs text-muted-foreground">
-            {t("No agents yet")}
-          </p>
-        )}
+        {activeGroups.map(renderGroup)}
 
         {endedGroups.length > 0 && (
           <Collapsible open={showFinished} onOpenChange={onToggleFinished}>
@@ -351,7 +323,7 @@ export function BoardAgents({
                 aria-expanded={showFinished}
                 className={cn(
                   "w-full items-center gap-1.5 rounded-xs px-1.5 py-2 text-xs text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11",
-                  activeGroups.length > 0 && "mt-1 border-t border-border",
+                  activeGroups.length > 0 && "mt-1",
                 )}
               >
                 <CollapsibleChevron open={showFinished} />
@@ -364,9 +336,7 @@ export function BoardAgents({
               </ItemButton>
             </CollapsibleTrigger>
             <CollapsibleContent>
-              <div className="divide-y divide-border-subtle border-t border-border-subtle">
-                {endedGroups.map(renderGroup)}
-              </div>
+              {endedGroups.map(renderGroup)}
             </CollapsibleContent>
           </Collapsible>
         )}

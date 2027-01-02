@@ -1821,8 +1821,6 @@ const japanese: Record<string, string> = {
   "Open orchestrator conversation": "Orchestratorの会話を開く",
   "Edit team": "Teamを編集",
   "No matching records": "条件に合う記録はありません",
-  "No plan yet": "Planはまだありません",
-  "No agents yet": "子への委譲はまだありません",
   "No team conversation": "Teamを使った会話はありません",
   "Awaiting orchestrator decision": "Orchestratorの判定待ち",
   "Awaiting the orchestrator's answer": "Orchestratorの回答待ち",

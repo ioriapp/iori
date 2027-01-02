@@ -68,11 +68,40 @@ type Loaded = {
   availableWhenDone?: true;
   /** The job finished before its first step (GitHub): it has no log. */
   notRun?: true;
+  /** The job the log belongs to. */
+  jobId: string;
   /** Byte offset of the first loaded line. */
   start: number;
+  /** The loaded part as the Host sent it. */
+  text: string;
   lines: LogLine[];
   steps?: ForgeCiStep[];
 };
+
+/**
+ * The end of a log read again, with the lines loaded before it: the lines on
+ * screen keep their index. Undefined when the two parts do not meet.
+ */
+function continueLog(
+  before: Loaded,
+  start: number,
+  text: string,
+): Pick<Loaded, "start" | "text" | "lines"> | undefined {
+  if (start < before.start) return undefined;
+  const bytes = new TextEncoder().encode(before.text);
+  const cut = start - before.start;
+  // A part starts at a line; anywhere else, it is not the same log.
+  if (cut > bytes.length || (cut > 0 && bytes[cut - 1] !== 10))
+    return undefined;
+  const kept = new TextDecoder().decode(bytes.subarray(0, cut));
+  const lines = [
+    ...before.lines.slice(0, logLines(kept).length),
+    ...logLines(text).map(parseLogLine),
+  ];
+  // A log only grows; a shorter one was started over.
+  if (lines.length < before.lines.length) return undefined;
+  return { start: before.start, text: kept + text, lines };
+}
 
 /** The Terminal's palette for the theme shown now. */
 function usePalette() {
@@ -523,8 +552,11 @@ export function CiLog({
   const touchLinks = Boolean(
     onOpenFile && (mobile || window.matchMedia?.("(pointer: coarse)").matches),
   );
-  const [loaded, setLoaded] = useState<Loaded>();
+  const [stored, setLoaded] = useState<Loaded>();
+  const loaded = stored?.jobId === job.id ? stored : undefined;
   const [findOpen, setFindOpen] = useState(false);
+  // Counts the requests, so that an open search is focused again too.
+  const [findFocus, setFindFocus] = useState(0);
   const [query, setQuery] = useState("");
   const [matchIndex, setMatchIndex] = useState(0);
   const [errorIndex, setErrorIndex] = useState<number>();
@@ -536,14 +568,8 @@ export function CiLog({
   const [earlierFailed, setEarlierFailed] = useState<{
     forge?: ForgeReadFailure;
   }>();
-  // A request belongs to the rows it was made for; wrapping draws new rows.
-  const [scroll, setScroll] = useState<{
-    request: ScrollRequest;
-    wrap: boolean;
-  }>();
+  const [scroll, setScroll] = useState<ScrollRequest>();
   const scrolls = useRef(0);
-  const wrapped = useRef(wrap);
-  wrapped.current = wrap;
   const reading = useRef(false);
   const shownRow = useRef(0);
   const firstRow = useRef<number | undefined>(undefined);
@@ -557,7 +583,7 @@ export function CiLog({
     const request = { index, align, key: (scrolls.current += 1) };
     if (area.current?.clientHeight) {
       pending.current = undefined;
-      setScroll({ request, wrap: wrapped.current });
+      setScroll(request);
     } else pending.current = request;
   };
   const hasArea = loaded !== undefined && loaded.lines.length > 0;
@@ -568,7 +594,7 @@ export function CiLog({
       const request = pending.current;
       if (!request || !element.clientHeight) return;
       pending.current = undefined;
-      setScroll({ request, wrap: wrapped.current });
+      setScroll(request);
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -577,7 +603,37 @@ export function CiLog({
   // Reads stop when the job, the end being read or the View goes away; the
   // Host then stops its gh child, so another job does not wait for them.
   const earlier = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => earlier.current?.abort(), []);
+  const currentJob = useRef(job.id);
+  currentJob.current = job.id;
+  const latest = useRef(loaded);
+  latest.current = loaded;
+  // Another job starts without the log, the search and the place of the last
+  // one. A new read of the same job keeps them.
+  const [shownJob, setShownJob] = useState(job.id);
+  if (shownJob !== job.id) {
+    setShownJob(job.id);
+    setLoaded(undefined);
+    setFailed(undefined);
+    setEarlierFailed(undefined);
+    setRetry(0);
+    setFindOpen(false);
+    setQuery("");
+    setMatchIndex(0);
+    setErrorIndex(undefined);
+    setScroll(undefined);
+  }
+  useLayoutEffect(() => {
+    lastFindRequestRef.current = findRequest;
+    pending.current = undefined;
+    armed.current = false;
+    shownRow.current = 0;
+    firstRow.current = undefined;
+    return () => {
+      earlier.current?.abort();
+      earlier.current = undefined;
+      reading.current = false;
+    };
+  }, [job.id]);
   useEffect(() => {
     const controller = new AbortController();
     earlier.current?.abort();
@@ -590,33 +646,61 @@ export function CiLog({
         controller.signal,
       )
       .then((response) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || currentJob.current !== job.id) return;
         if (!response?.ok) {
           setFailed({ forge: response?.error.forge });
           return;
         }
         const { start, text, steps, availableWhenDone, notRun } =
           response.result;
-        const lines = logLines(text).map(parseLogLine);
         setFailed(undefined);
-        setEarlierFailed(undefined);
-        armed.current = false;
-        setLoaded({
+        const before = latest.current;
+        const kept =
+          before?.lines.length && !availableWhenDone && !notRun
+            ? continueLog(before, start, text)
+            : undefined;
+        const next = kept ?? {
           start,
-          lines,
+          text,
+          lines: logLines(text).map(parseLogLine),
+        };
+        const { lines } = next;
+        // A reader at the end of a growing log stays at its end.
+        const view = area.current?.querySelector(".reading-virtual");
+        const follows =
+          view &&
+          view.clientHeight > 0 &&
+          view.scrollHeight - view.clientHeight - view.scrollTop < LINE_HEIGHT;
+        // The log opens at its first error, otherwise at its end.
+        const error =
+          availableWhenDone || notRun
+            ? undefined
+            : initialLogError(lines, job.status);
+        const target =
+          (next.start > 0 ? 1 : 0) + (error ?? Math.max(0, lines.length - 1));
+        // The rows are first drawn there, not at the top.
+        if (!kept && !availableWhenDone && !notRun) shownRow.current = target;
+        setLoaded({
+          ...next,
+          jobId: job.id,
           steps,
           ...(availableWhenDone ? { availableWhenDone } : {}),
           ...(notRun ? { notRun } : {}),
         });
+        if (kept && !pending.current) {
+          if (follows && lines.length > before!.lines.length)
+            scrollTo((kept.start > 0 ? 1 : 0) + lines.length - 1, "nearest");
+          return;
+        }
+        setEarlierFailed(undefined);
+        setErrorIndex(undefined);
+        armed.current = false;
         if (availableWhenDone || notRun) return;
-        const error = initialLogError(lines, job.status);
-        scrollTo(
-          (start > 0 ? 1 : 0) + (error ?? Math.max(0, lines.length - 1)),
-          error === undefined ? "nearest" : "center",
-        );
+        scrollTo(target, error === undefined ? "nearest" : "center");
       })
       .catch(() => {
-        if (!controller.signal.aborted) setFailed({});
+        if (!controller.signal.aborted && currentJob.current === job.id)
+          setFailed({});
       });
     return () => controller.abort();
   }, [hostKey, root, job.id, job.status, refresh, retry]);
@@ -637,7 +721,7 @@ export function CiLog({
         controller.signal,
       )
       .then((response) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || currentJob.current !== job.id) return;
         if (!response?.ok) {
           setEarlierFailed({ forge: response?.error.forge });
           return;
@@ -646,9 +730,15 @@ export function CiLog({
         const start = response.result.start;
         setLoaded((current) =>
           current && current.start === before
-            ? { ...current, start, lines: [...lines, ...current.lines] }
+            ? {
+                ...current,
+                start,
+                text: response.result.text + current.text,
+                lines: [...lines, ...current.lines],
+              }
             : current,
         );
+        setErrorIndex(undefined);
         // The rows already shown stay in place above the new ones' growth.
         scrollTo(
           shownRow.current - 1 + lines.length + (start > 0 ? 1 : 0),
@@ -656,10 +746,12 @@ export function CiLog({
         );
       })
       .catch(() => {
-        if (!controller.signal.aborted) setEarlierFailed({});
+        if (!controller.signal.aborted && currentJob.current === job.id)
+          setEarlierFailed({});
       })
       .finally(() => {
-        if (earlier.current === controller) earlier.current = undefined;
+        if (earlier.current !== controller) return;
+        earlier.current = undefined;
         reading.current = false;
       });
   }, [hostKey, root, job.id, loaded]);
@@ -696,14 +788,19 @@ export function CiLog({
     tryEarlier();
   };
 
+  const openFind = () => {
+    setFindOpen(true);
+    setFindFocus((value) => value + 1);
+  };
+  useLayoutEffect(() => {
+    if (!findFocus) return;
+    findInputRef.current?.focus();
+    findInputRef.current?.select();
+  }, [findFocus]);
   useEffect(() => {
     if (findRequest <= lastFindRequestRef.current) return;
     lastFindRequestRef.current = findRequest;
-    setFindOpen(true);
-    requestAnimationFrame(() => {
-      findInputRef.current?.focus();
-      findInputRef.current?.select();
-    });
+    openFind();
   }, [findRequest]);
 
   const errorLines = useMemo(
@@ -742,7 +839,6 @@ export function CiLog({
   const failureContextRef = useRef(onFailureContext);
   failureContextRef.current = onFailureContext;
   useEffect(() => {
-    setErrorIndex(undefined);
     if (!loaded || loaded.availableWhenDone || loaded.notRun) {
       failureContextRef.current?.(undefined);
       return;
@@ -793,11 +889,7 @@ export function CiLog({
     reader();
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
       event.preventDefault();
-      setFindOpen(true);
-      requestAnimationFrame(() => {
-        findInputRef.current?.focus();
-        findInputRef.current?.select();
-      });
+      openFind();
     } else if (event.key === "Escape" && findOpen) {
       setFindOpen(false);
     }
@@ -825,28 +917,8 @@ export function CiLog({
       recovery={{ ...recovery, onRetry: () => setRetry((value) => value + 1) }}
     />
   );
-  if (!loaded)
-    return (
-      <>
-        {header}
-        {failed ? (
-          failure
-        ) : (
-          <AsyncState
-            mode="loading"
-            compact
-            t={t}
-            skeletonRows={4}
-            emptyTitle=""
-            errorTitle=""
-            className="border-t-0"
-          >
-            {null}
-          </AsyncState>
-        )}
-      </>
-    );
   const showLogTools =
+    loaded !== undefined &&
     !loaded.notRun &&
     !loaded.availableWhenDone &&
     loaded.lines.length > 0 &&
@@ -1007,7 +1079,21 @@ export function CiLog({
         )}
       </div>
       {failure}
-      {loaded.notRun ? (
+      {!loaded ? (
+        !failed && (
+          <AsyncState
+            mode="loading"
+            compact
+            t={t}
+            skeletonRows={4}
+            emptyTitle=""
+            errorTitle=""
+            className="border-t-0"
+          >
+            {null}
+          </AsyncState>
+        )
+      ) : loaded.notRun ? (
         <ForgeNotice data-iori-state="ci-log-not-run">
           <p>{t("This job did not run.")}</p>
         </ForgeNotice>
@@ -1050,13 +1136,13 @@ export function CiLog({
             count={top + loaded.lines.length}
             rowHeight={LINE_HEIGHT}
             // A file link can make a touch row taller even with wrapping off.
-            key={String(wrap)}
-            wrap={wrap || touchLinks}
+            measured={touchLinks}
+            documentKey={String(job.id)}
+            wrap={wrap}
             dataId="ci-log"
             label={t("Job log")}
-            // Turning wrapping on or off keeps the first row in view.
             initialIndex={shownRow.current}
-            scrollRequest={scroll?.wrap === wrap ? scroll.request : undefined}
+            scrollRequest={scroll}
             onRange={onRange}
             onPosition={onPosition}
             renderRow={(index) => {

@@ -154,7 +154,7 @@ test(
     const plan = board.locator("[data-iori-board-plan]");
     const agents = board.locator("[data-iori-board-agents]");
     await expect(
-      plan.getByRole("heading", { name: "Plan", exact: true }),
+      plan.getByRole("heading", { name: "Plan 16", exact: true }),
     ).toBeVisible();
     await expect(
       agents.getByRole("heading", { name: /^Agents/ }),
@@ -309,7 +309,7 @@ test(
     );
     await expect(
       board.locator("[data-iori-board-plan]").getByRole("heading", {
-        name: "Plan",
+        name: "Plan 16",
         exact: true,
       }),
     ).toBeVisible();

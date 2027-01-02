@@ -18,6 +18,7 @@ type Results = {
   failed?: string;
 };
 type SearchProps = {
+  streamKey: string;
   root: string;
   items: readonly { source: GitDiffSource; targetKey: string }[];
   transport: ReadingTransport;
@@ -26,7 +27,15 @@ type SearchProps = {
   active: boolean;
 };
 export function useDiffSearch(
-  { root, items, transport, refreshKey, locale, active }: SearchProps,
+  {
+    streamKey,
+    root,
+    items,
+    transport,
+    refreshKey,
+    locale,
+    active,
+  }: SearchProps,
   ensureCurrent: (index: number, signal: AbortSignal) => Promise<void>,
   show: (index: number, command: DiffCommand) => void,
 ) {
@@ -36,6 +45,18 @@ export function useDiffSearch(
   const [results, setResults] = useState<Results>();
   const [cursor, setCursor] = useState(0);
   const [rescan, setRescan] = useState(0);
+  // Another stream starts without the previous query. Clearing it also aborts
+  // the running search.
+  const [shownStream, setShownStream] = useState(streamKey);
+  if (shownStream !== streamKey) {
+    setShownStream(streamKey);
+    setVisible(false);
+    setQuery("");
+    setResults(undefined);
+    setCursor(0);
+  }
+  const currentStream = useRef(streamKey);
+  currentStream.current = streamKey;
   const retry = () => setRescan((n) => n + 1);
   const latest = useRef(show);
   latest.current = show;
@@ -87,12 +108,13 @@ export function useDiffSearch(
     if (!active || !query) return;
     const controller = new AbortController();
     const { signal } = controller;
+    const stale = () => signal.aborted || currentStream.current !== streamKey;
     void (async () => {
       const results: Results = { files: [], total: 0 };
       for (const [index, { source, targetKey }] of items.entries()) {
         try {
           await ensureCurrent(index, signal);
-          if (signal.aborted) return;
+          if (stale()) return;
           const { match, count, revision } = await transport.request(
             "git.diffSearch",
             {
@@ -106,7 +128,7 @@ export function useDiffSearch(
             },
             signal,
           );
-          if (signal.aborted) return;
+          if (stale()) return;
           if (match && count) {
             results.files.push({
               index,
@@ -119,7 +141,7 @@ export function useDiffSearch(
             results.total += count;
           }
         } catch {
-          if (signal.aborted) return;
+          if (stale()) return;
           results.failed ??= source.path;
         }
       }

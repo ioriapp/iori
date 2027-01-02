@@ -3,23 +3,35 @@ import { windowCollisionPadding } from "./window-collision-padding"
 import { cn } from "cn"
 import { Tooltip as TooltipPrimitive } from "radix-ui"
 
+const TOOLTIP_DELAY_MS = 500
+const TOOLTIP_SKIP_DELAY_MS = 0
+
 function TooltipProvider({
-  delayDuration = 0,
   ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
+}: Omit<
+  React.ComponentProps<typeof TooltipPrimitive.Provider>,
+  "delayDuration" | "skipDelayDuration"
+>) {
   return (
     <TooltipPrimitive.Provider
       data-slot="tooltip-provider"
-      delayDuration={delayDuration}
       {...props}
+      delayDuration={TOOLTIP_DELAY_MS}
+      skipDelayDuration={TOOLTIP_SKIP_DELAY_MS}
     />
   )
 }
 
 function Tooltip({
   ...props
-}: React.ComponentProps<typeof TooltipPrimitive.Root>) {
-  return <TooltipPrimitive.Root data-slot="tooltip" {...props} />
+}: Omit<React.ComponentProps<typeof TooltipPrimitive.Root>, "delayDuration">) {
+  return (
+    <TooltipPrimitive.Root
+      data-slot="tooltip"
+      {...props}
+      delayDuration={TOOLTIP_DELAY_MS}
+    />
+  )
 }
 
 function TooltipTrigger({

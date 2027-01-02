@@ -57,7 +57,7 @@ import type {
   GitWriteResult,
   ReadResultByMethod,
 } from "@iori/protocol";
-import type { OpenFile } from "../workspace-panel.tsx";
+import type { GitOpenOptions, OpenFile } from "../workspace-panel.tsx";
 import type { AgentTarget } from "../forge/AgentTargetPicker.tsx";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -158,6 +158,9 @@ export type GitPaneProps = {
   /** Opens the diff of this changed file in the Changes tab (working tree or branch diff). */
   diffOpenRequest?: { path: string; baseBranch?: string; id: number };
   onDiffOpened?: (id: number) => void;
+  /** Shows all changes of a scope, or one commit or range of commits. */
+  gitOpenRequest?: Omit<GitOpenOptions, "label"> & { id: number };
+  onGitOpened?: (id: number) => void;
   /** Opens this file in Files View (optionally at a 1-based line). */
   onOpenFile?: (file: OpenFile, standalone?: boolean) => void;
   /** Eligible non-child Agent/Terminal destinations. */
@@ -235,6 +238,10 @@ function filteredChangePaths(rows: ChangesTreeNode[]) {
   return { stage, unstage };
 }
 
+const isCommitHash = (base: string) =>
+  /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(base);
+const baseName = (base: string) =>
+  isCommitHash(base) ? base.slice(0, 10) : base;
 const noEntries: GitChangeEntry[] = [];
 const noFolders: string[] = [];
 function initialStage(entry: Selected) {
@@ -394,6 +401,8 @@ function GitWorkspace({
   onFileHistoryShown,
   diffOpenRequest,
   onDiffOpened,
+  gitOpenRequest,
+  onGitOpened,
   onOpenFile,
   agentTargets,
   onOpenPr,
@@ -544,6 +553,43 @@ function GitWorkspace({
       anchorOffset: undefined,
     });
   }, [diffOpenRequest]);
+
+  // A branch diff asked for from outside needs a branch to compare with; it is
+  // known only once the branches are read.
+  const [branchRequested, setBranchRequested] = useState(false);
+  const gitOpened = useRef(onGitOpened);
+  gitOpened.current = onGitOpened;
+  useEffect(() => {
+    if (!gitOpenRequest) return;
+    const { id, scope = "working", baseBranch, commit } = gitOpenRequest;
+    setPathRequest(undefined);
+    setJump(undefined);
+    setBranchRequested(!commit && scope === "branch");
+    update(
+      commit
+        ? {
+            mode: "history",
+            filter: undefined,
+            commit: commit.hash,
+            parent: commit.parent,
+            commitFile: undefined,
+            commitPosition: undefined,
+            detailOpen: true,
+          }
+        : {
+            mode: "changes",
+            scope,
+            ...(baseBranch ? { baseBranch } : {}),
+            changesFilter: "",
+            detailOpen: true,
+            change: undefined,
+            activeTargetKey: undefined,
+            anchorOffset: undefined,
+            anchorRow: undefined,
+          },
+    );
+    gitOpened.current?.(id);
+  }, [gitOpenRequest]);
   // The view is saved with the workspace layout shortly after it changes, and
   // at once when the View closes.
   const saveRatio = useSavedViewState(view, onViewState);
@@ -663,7 +709,8 @@ function GitWorkspace({
   const scope = view.scope ?? "working";
   const listLayout = preferences.gitListLayout;
   const matchedBase = view.baseBranch
-    ? branchesState.branches.includes(view.baseBranch)
+    ? branchesState.branches.includes(view.baseBranch) ||
+      isCommitHash(view.baseBranch)
       ? view.baseBranch
       : branchesState.branches.find(
           (branch) => branch === `origin/${view.baseBranch}`,
@@ -685,6 +732,21 @@ function GitWorkspace({
     (!branchesState.loaded && view.baseBranch
       ? view.baseBranch
       : branchesState.defaultBase);
+
+  useEffect(() => {
+    if (!branchRequested || !branchesState.loaded || branchesState.error)
+      return;
+    setBranchRequested(false);
+    if (!effectiveBase) update({ scope: "working" });
+  }, [branchRequested, branchesState, effectiveBase]);
+
+  // A worktree can start from a commit that no branch points to.
+  const baseChoices =
+    effectiveBase &&
+    isCommitHash(effectiveBase) &&
+    !branchesState.branches.includes(effectiveBase)
+      ? [...branchesState.branches, effectiveBase]
+      : branchesState.branches;
 
   const branchEntries = loadedBase === effectiveBase ? branchData : noEntries;
   useGitRead(
@@ -1626,7 +1688,7 @@ function GitWorkspace({
 
   const changesHeader = (
     <>
-      {scope === "branch" && branchesState.branches.length > 0 && (
+      {scope === "branch" && baseChoices.length > 0 && (
         <div className="flex items-center gap-1.5 border-b border-border-subtle px-1.5 py-1">
           <label
             htmlFor={`git-base-${root}`}
@@ -1655,9 +1717,9 @@ function GitWorkspace({
               <SelectValue placeholder={t("Select a branch")} />
             </SelectTrigger>
             <SelectContent>
-              {branchesState.branches.map((branch) => (
+              {baseChoices.map((branch) => (
                 <SelectItem key={branch} value={branch}>
-                  {branch}
+                  {baseName(branch)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -2188,7 +2250,7 @@ function GitWorkspace({
         area === "untracked"
           ? areaLabel + " · ∅ → " + t("Working tree")
           : source.kind === "branch"
-            ? "merge-base " + source.base + " → " + t("Working tree")
+            ? "merge-base " + baseName(source.base) + " → " + t("Working tree")
             : area === "staged"
               ? areaLabel +
                 " · " +
@@ -2344,8 +2406,8 @@ function GitWorkspace({
   const detail =
     view.mode === "changes" ? (
       <MultiDiffStream
-        key={JSON.stringify([scope, base])}
         {...stream}
+        streamKey={JSON.stringify([scope, base])}
         items={items}
         jump={jump}
         review={{
@@ -2430,7 +2492,6 @@ function GitWorkspace({
       />
     ) : view.commit ? (
       <CommitDetail
-        key={view.commit}
         stream={{
           ...stream,
           refreshKey: commitRefresh,

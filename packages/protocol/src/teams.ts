@@ -31,7 +31,13 @@ export type ChildSummary = {
   createdWorktree?: boolean;
   worktreeRemoved?: boolean;
   repositoryName?: string;
+  /** Main worktree of the child's repository. */
+  repositoryMainPath?: string;
   branch?: string;
+  /** Commit the child's worktree started from. */
+  baseCommit?: string;
+  /** Last HEAD of the child's worktree; absent when it made no commits. */
+  headCommit?: string;
   cli?: CliSummary;
   model?: string;
   cliStatus?: CliStatus;

@@ -61,6 +61,7 @@ import {
 import type { TerminalLinkOpen } from "../terminal/link-click.ts";
 import type { TerminalAccessoryLayout } from "../terminal/terminal-accessory-layout.ts";
 import {
+  type GitOpenOptions,
   type WorkspacePanelProps,
   type WorkspacePanelRenderer,
   type WorkspaceTab,
@@ -191,7 +192,7 @@ export function createWorkspacePanelRenderer({
   openAttention: (item?: AttentionRequest) => Promise<void>;
   openFinalScreen: (terminalId: string, child?: ChildSummary) => void;
   onOpenBoard: (conversation: string) => void;
-  openGit: (cwd: string) => void;
+  openGit: (cwd: string, options?: GitOpenOptions) => void;
   openTeams: (host: HostInfo, page?: "agents" | "teams") => void;
   setTeamToOpen: (value: TeamToOpen | undefined) => void;
   renderPanel?: WorkspacePanelRenderer;

@@ -97,6 +97,8 @@ IORI_CLI_COMPAT_ROOT=<リポジトリの外のディスクの場所> node script
 
 iori がモデルへ渡す指示を変えたときだけ、親が試験用の Claude の専用トークンを使い、`node scripts/cli-compat.mjs --only=claude --real-model` を Release と別に実行する。結果は `real-model-latest.json` に保存する。Owner の CLI のログインは試験で使わない。
 
+チームの役割指示は、Host APIの試験で親・子の起動、子の再開、親の引き継ぎ、Host再起動後の配信を確認する。単体試験ではCLIへ渡す起動引数・環境変数と、圧縮通知を受けたhookが指示を再配信することを確認する。Antigravity CLI 1.6.7は隔離したHOMEで認証が必要だったため、`--add-dir` のルールが実際の会話に反映されるかは未確認。Amp・Kiro・VT Codeも実CLIでの圧縮・再開後の配信は未確認。
+
 ## シェルの初期化
 
 shell初期化を変えた時は、`node scripts/run-bounded-check.mjs node verification/terminal/shell-integration.mjs <Debianパッケージの展開先> <証拠の保存先>` で本物のbash・zsh・fishも確認する。`zsh`・`zsh-common`・`fish`・`fish-common`を`apt-get download`でscratchpadへ取得し、`dpkg-deb -x`で同じ展開先へ置く（systemへはインストールしない）。Fishは実行ファイルからの相対配置に`usr/etc/fish`も必要なので、展開先の`usr/etc`を作り、そこで`ln -s ../../etc/fish fish`を実行する。runnerは証拠の保存先に専用HOMEとHost資材を作り、ユーザーファイルの読込順・alias・プロンプト・PATH・履歴・終了時の設定を実PTYで確かめる。Bashの`.bash_logout`の実行有無は結果へ記録するだけにし、Zshは明示したHISTFILEとPrezto型の既定値について通常の`zsh -l`と同じ履歴ファイルを使い、元のZDOTDIR・`.zlogout`へ戻ることを確認する。シェルの起動と履歴は[Host API の E2E](../e2e/host/cli-shell-startup.test.mjs)でも確認する。

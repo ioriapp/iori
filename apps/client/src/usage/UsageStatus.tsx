@@ -1,6 +1,6 @@
 import { dialogScrollClass } from "../components/ui/dialog.tsx";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
+import type { ComponentProps, CSSProperties } from "react";
 import { ChevronDown, Pin, RefreshCw } from "lucide-react";
 import { cn } from "cn";
 import {
@@ -19,6 +19,7 @@ import {
   Popover,
   PopoverTrigger,
   PopoverContent,
+  useHoverPopover,
 } from "../components/ui/popover.tsx";
 import {
   DropdownMenu,
@@ -53,8 +54,6 @@ type UsageWindow = CliUsage["windows"][number];
 type Cli = CliSummary & { windows: UsageWindow[]; hostKey: string };
 const headerMenu = Symbol("header");
 type UsageMenu = string | typeof headerMenu;
-
-const hoverDelay = /Mac/.test(navigator.platform) ? 1500 : 500;
 
 const allUsage = (language: string) =>
   language.toLowerCase().startsWith("ja") ? "利用枠" : "Usage";
@@ -618,8 +617,7 @@ function UsagePopup({
   onSelectWindow,
   refreshing,
   onRefresh,
-  onEnter,
-  onLeave,
+  hoverProps,
 }: {
   clis: Cli[];
   display: Display;
@@ -637,8 +635,10 @@ function UsagePopup({
   onSelectWindow: (cliId: string, selected?: UsageWindowSelection) => void;
   refreshing: string[];
   onRefresh: (names: string[]) => Promise<void>;
-  onEnter?: () => void;
-  onLeave?: (related: EventTarget | null) => void;
+  hoverProps: Pick<
+    ComponentProps<typeof PopoverContent>,
+    "onPointerEnter" | "onPointerLeave"
+  >;
 }) {
   const isAll = all || mobile || clis.length > 1;
   const [body, setBody] = useState<HTMLDivElement | null>(null);
@@ -706,8 +706,7 @@ function UsagePopup({
               maxHeight: `min(${maxHeight}px, var(--radix-popover-content-available-height))`,
             }
       }
-      onPointerEnter={onEnter}
-      onPointerLeave={(event) => onLeave?.(event.relatedTarget)}
+      {...hoverProps}
       onPointerDownOutside={keepOpenForMenu}
       onInteractOutside={keepOpenForMenu}
       onFocusOutside={keepOpenForMenu}
@@ -869,10 +868,16 @@ function UsageButtons({
     .map((cli) => ({ ...cli, hostKey, windows: cli.usage!.windows }));
   const { cliId, selectCli } = useMobileUsageCli(hostKey);
   const selectedCli = mobile ? clis.find((cli) => cli.id === cliId) : undefined;
-  const [opened, setOpened] = useState<string | null>(null);
-  const [pinned, setPinned] = useState(false);
   const [openMenu, setOpenMenu] = useState<UsageMenu | null>(null);
-  const [takeFocus, setTakeFocus] = useState(false);
+  const { takeFocus, pin, popoverProps, triggerProps, contentProps } =
+    useHoverPopover({
+      triggerSelector:
+        '.usage-item, .usage-more, [data-slot="dropdown-menu-content"]',
+      contentSelector:
+        '.usage-status-popover, [data-slot="dropdown-menu-content"]',
+      keepOpen: openMenu !== null,
+      onClose: () => setOpenMenu(null),
+    });
   const [refreshing, setRefreshing] = useState<string[]>([]);
   const refresh = async (ids: string[], all = false) => {
     setRefreshing((current) => [...new Set([...current, ...ids])]);
@@ -882,9 +887,6 @@ function UsageButtons({
   const updatedAt = Object.fromEntries(
     clis.map((cli) => [cli.id, cli.usage?.observedAt]),
   );
-  const suppressedHover = useRef<string | null>(null);
-  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(hoverTimer.current), []);
   const [popupHeight, setPopupHeight] = useState(innerHeight - 100);
   useLayoutEffect(() => {
     if (mobile) return;
@@ -937,51 +939,9 @@ function UsageButtons({
     void document.fonts.ready.then(fit);
     return () => observer.disconnect();
   }, [all, display, mobile, selectedWindows]);
-  const cancelHover = () => clearTimeout(hoverTimer.current);
-  const close = () => {
-    cancelHover();
-    if (pinned && opened) suppressedHover.current = opened;
-    setOpenMenu(null);
-    setOpened(null);
-    setPinned(false);
-    setTakeFocus(false);
-  };
-  const open = (key: string) => {
-    cancelHover();
-    setPinned(true);
-    setTakeFocus(true);
-    setOpened(key);
-  };
-  const activate = (key: string, isOpen: boolean) => {
-    if (pinned && isOpen) close();
-    else open(key);
-  };
-  const hover = (key: string) => {
-    if (suppressedHover.current === key) return;
-    if (!pinned) {
-      cancelHover();
-      hoverTimer.current = setTimeout(() => setOpened(key), hoverDelay);
-    }
-  };
-  const leave = (related: EventTarget | null, key: string) => {
-    if (suppressedHover.current === key) suppressedHover.current = null;
-    cancelHover();
-    if (
-      !pinned &&
-      openMenu === null &&
-      !(
-        related instanceof Element &&
-        related.closest(
-          '.usage-status-popover, [data-slot="dropdown-menu-content"]',
-        )
-      )
-    )
-      setOpened(null);
-  };
   const handleMenuOpenChange = (menu: UsageMenu, nextOpen: boolean) => {
     if (nextOpen) {
-      cancelHover();
-      setPinned(true);
+      pin();
       setOpenMenu(menu);
     } else {
       setOpenMenu((current) => (current === menu ? null : current));
@@ -1039,20 +999,7 @@ function UsageButtons({
       refreshing={refreshing}
       onRefresh={(ids) => refresh(ids, isAll || mobile)}
       maxHeight={popupHeight}
-      onEnter={cancelHover}
-      onLeave={(related) => {
-        if (
-          !pinned &&
-          openMenu === null &&
-          !(
-            related instanceof Element &&
-            related.closest(
-              '.usage-item, .usage-more, [data-slot="dropdown-menu-content"]',
-            )
-          )
-        )
-          close();
-      }}
+      hoverProps={contentProps}
     />
   );
   const item = (cli: Cli, measuring = false) => {
@@ -1068,11 +1015,7 @@ function UsageButtons({
         </Button>
       );
     return (
-      <Popover
-        key={cli.id}
-        open={opened === cli.id}
-        onOpenChange={(value) => (value ? open(cli.id) : close())}
-      >
+      <Popover key={cli.id} {...popoverProps(cli.id)}>
         <PopoverTrigger asChild>
           <Button
             className={usageItemClass}
@@ -1083,14 +1026,7 @@ function UsageButtons({
               display,
               selectedWindows[cli.id],
             )}
-            onPointerEnter={(event) => {
-              if (event.pointerType === "mouse") hover(cli.id);
-            }}
-            onPointerLeave={(event) => leave(event.relatedTarget, cli.id)}
-            onClick={(event) => {
-              event.preventDefault();
-              activate(cli.id, opened === cli.id);
-            }}
+            {...triggerProps(cli.id)}
           >
             {content(cli)}
           </Button>
@@ -1124,10 +1060,7 @@ function UsageButtons({
       }
     }
     return (
-      <Popover
-        open={opened === "all"}
-        onOpenChange={(value) => (value ? open("all") : close())}
-      >
+      <Popover {...popoverProps("all")}>
         <PopoverTrigger asChild>
           <Button
             variant="ghost"
@@ -1166,23 +1099,13 @@ function UsageButtons({
       >
         {clis.slice(0, visible).map((cli) => item(cli))}
         {visible < clis.length && (
-          <Popover
-            open={opened === "all"}
-            onOpenChange={(value) => (value ? open("all") : close())}
-          >
+          <Popover {...popoverProps("all")}>
             <PopoverTrigger asChild>
               <Button
                 className={cn("usage-more", triggerBaseClass)}
                 variant="outline"
                 aria-label={moreLabel(clis.length - visible)}
-                onPointerEnter={(event) => {
-                  if (event.pointerType === "mouse") hover("all");
-                }}
-                onPointerLeave={(event) => leave(event.relatedTarget, "all")}
-                onClick={(event) => {
-                  event.preventDefault();
-                  activate("all", opened === "all");
-                }}
+                {...triggerProps("all")}
               >
                 +{clis.length - visible}
               </Button>

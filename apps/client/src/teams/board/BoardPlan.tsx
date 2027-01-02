@@ -37,6 +37,7 @@ import {
   timeOf,
 } from "../board-i18n.ts";
 import { TaskStatus } from "../history/TaskHistoryStatus.tsx";
+import { ExecutionItems } from "./BoardAgentRow.tsx";
 import {
   agentState,
   defaultDelegationGroup,
@@ -176,6 +177,36 @@ function DelegationIcon({
   );
 }
 
+/** One line for who and how it is going, one for what it runs on. */
+function DelegationDescription({
+  delegation: { group, label },
+  t,
+}: {
+  delegation: Delegation;
+  t: (key: string) => string;
+}) {
+  const { model, effort, difficulty } = group.primary;
+  return (
+    <span className="flex min-w-0 flex-col wrap-anywhere">
+      <span>{[label, t(groupStatus(group))].join(" · ")}</span>
+      {(model || effort || difficulty) && (
+        <span className="text-2xs opacity-75">
+          <ExecutionItems
+            model={model}
+            effort={effort}
+            difficulty={difficulty}
+            t={t}
+          />
+        </span>
+      )}
+    </span>
+  );
+}
+
+// These buttons appear only for a pointer that can hover and aim, so a narrow
+// window does not reserve a touch target that moves them below the first line.
+const ROW_BUTTON = "my-0 after:min-h-0";
+
 function DelegationButtons({
   host,
   delegations,
@@ -191,13 +222,10 @@ function DelegationButtons({
   const visible =
     delegations.length > 3 ? delegations.slice(0, 2) : delegations;
   const more = delegations.slice(visible.length);
-  const describe = ({ group, label }: Delegation) =>
-    [label, t(groupStatus(group))].join(" · ");
   return (
     <div className="flex shrink-0 items-center py-0.5 pr-1">
       {visible.map((delegation) => {
-        const { group, order } = delegation;
-        const description = describe(delegation);
+        const { group, order, label } = delegation;
         return (
           <Tooltip key={group.taskId}>
             <TooltipTrigger asChild>
@@ -206,12 +234,13 @@ function DelegationButtons({
                 variant="ghost"
                 size={order ? "xs" : "icon-xs"}
                 className={cn(
+                  ROW_BUTTON,
                   order &&
                     "gap-0.5 px-1 text-2xs tabular-nums text-muted-foreground hover:text-foreground",
                 )}
                 data-iori-action="board-plan-cli-history"
                 data-iori-task-id={group.taskId}
-                aria-label={description}
+                aria-label={[label, t(groupStatus(group))].join(" · ")}
                 onClick={(event) =>
                   onHistory(group.primary, event.currentTarget)
                 }
@@ -220,7 +249,9 @@ function DelegationButtons({
                 {order}
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{description}</TooltipContent>
+            <TooltipContent>
+              <DelegationDescription delegation={delegation} t={t} />
+            </TooltipContent>
           </Tooltip>
         );
       })}
@@ -232,14 +263,17 @@ function DelegationButtons({
               type="button"
               variant="ghost"
               size="xs"
-              className="px-1 text-2xs tabular-nums text-muted-foreground hover:text-foreground"
+              className={cn(
+                ROW_BUTTON,
+                "px-1 text-2xs tabular-nums text-muted-foreground hover:text-foreground",
+              )}
               data-iori-action="board-plan-more-history"
               aria-label={`${t("Task history")} +${more.length}`}
             >
               +{more.length}
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent align="end" className="max-w-80">
             {more.map((delegation) => (
               <DropdownMenuItem
                 key={delegation.group.taskId}
@@ -250,7 +284,7 @@ function DelegationButtons({
                 }}
               >
                 <DelegationIcon host={host} group={delegation.group} t={t} />
-                {describe(delegation)}
+                <DelegationDescription delegation={delegation} t={t} />
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -317,7 +351,6 @@ function PlanTaskRow({
               ? "text-muted-foreground"
               : "text-foreground",
             task.state === "in_progress" && "font-semibold",
-            defaultGroup && "underline-offset-3 group-hover/task:underline",
           )}
         >
           <TitleWithAddedBadge
@@ -337,6 +370,7 @@ function PlanTaskRow({
       data-iori-plan-task={task.number}
       onPointerEnter={(event) => {
         if (
+          groups.length > 0 &&
           event.pointerType === "mouse" &&
           globalThis.matchMedia?.("(hover: hover)").matches
         ) {
@@ -346,6 +380,7 @@ function PlanTaskRow({
       onPointerLeave={() => onHighlightPlanTask(undefined)}
       onFocus={(event) => {
         if (
+          groups.length > 0 &&
           event.target instanceof HTMLElement &&
           event.target.matches(":focus-visible")
         ) {
@@ -371,7 +406,10 @@ function PlanTaskRow({
             onClick={(event) =>
               onHistory(defaultGroup.primary, event.currentTarget)
             }
-            className="group/task flex-1 items-start gap-2 rounded-xs px-1.5 py-1 [@media(pointer:coarse)]:min-h-11"
+            className={cn(
+              "flex-1 items-start gap-2 rounded-xs px-1.5 py-1 [@media(pointer:coarse)]:min-h-11",
+              !highlighted && "hover:bg-muted/70",
+            )}
           >
             {content}
             {!directHistory && (
@@ -419,6 +457,7 @@ function PlanTaskRow({
 }
 
 export function BoardPlan({
+  conversationId,
   scrollRef,
   plan,
   partitions,
@@ -439,6 +478,7 @@ export function BoardPlan({
   onHighlightPlanTask,
   onHistory,
 }: {
+  conversationId: string;
   scrollRef: RefObject<HTMLDivElement | null>;
   plan: ConversationPlan | undefined;
   partitions: BoardPlanPartitions;
@@ -473,7 +513,7 @@ export function BoardPlan({
 
   const renderTask = (task: PlanTask) => (
     <PlanTaskRow
-      key={task.number}
+      key={`${conversationId}:${task.number}`}
       task={task}
       assigned={partitions.agentsByPlan.get(task.number) ?? []}
       activeGroupTaskIds={activeGroupTaskIds}
@@ -550,13 +590,16 @@ export function BoardPlan({
         className={cn(
           "flex shrink-0 items-center justify-between gap-2 bg-background pb-2",
           isTwoColumn
-            ? "border-b border-border-subtle px-4 pt-3 @3xl:pl-6 [@container(min-width:45rem)]:pr-4"
+            ? "px-4 pt-3 @3xl:pl-6 [@container(min-width:45rem)]:pr-4"
             : "mb-1",
         )}
       >
         <h2 className="flex items-center gap-1.5 font-heading text-xs font-semibold text-muted-foreground">
           <ListTodo className="size-3.5" aria-hidden="true" />
           <span>Plan</span>
+          <span className="font-normal tabular-nums">
+            {partitions.tasks.length}
+          </span>
         </h2>
       </div>
 
@@ -567,12 +610,6 @@ export function BoardPlan({
             "px-4 pt-1 pb-6 @3xl:pl-6 [@container(min-width:45rem)]:pr-4 [@container(min-width:45rem)]:[@container(min-height:600px)]:min-h-0 [@container(min-width:45rem)]:[@container(min-height:600px)]:flex-1 [@container(min-width:45rem)]:[@container(min-height:600px)]:overflow-y-auto [@container(min-width:45rem)]:[@container(min-height:600px)]:[scrollbar-gutter:stable]",
         )}
       >
-        {!partitions.hasPlanTasks && (
-          <p className="py-3 text-xs text-muted-foreground">
-            {t("No plan yet")}
-          </p>
-        )}
-
         {partitions.hasPlanTasks && (
           <TooltipProvider>
             <div className="flex flex-col">
@@ -586,7 +623,7 @@ export function BoardPlan({
                       kind="row"
                       data-iori-action="board-completed-tasks"
                       aria-expanded={showCompleted}
-                      className="w-full items-center gap-1.5 rounded-xs border-b border-border-subtle px-1.5 py-2 text-xs text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11"
+                      className="w-full items-center gap-1.5 rounded-xs px-1.5 py-2 text-xs text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11"
                     >
                       <CollapsibleChevron open={showCompleted} />
                       <span>
@@ -598,16 +635,14 @@ export function BoardPlan({
                     </ItemButton>
                   </CollapsibleTrigger>
                   <CollapsibleContent>
-                    <div className="divide-y divide-border-subtle border-b border-border-subtle">
-                      {doneTasks.map(renderTask)}
-                    </div>
+                    <div>{doneTasks.map(renderTask)}</div>
                   </CollapsibleContent>
                 </Collapsible>
               )}
 
               {(!collapseDone ? partitions.orderedTasks : remainingTasks)
                 .length > 0 && (
-                <div className="divide-y divide-border-subtle">
+                <div>
                   {(!collapseDone
                     ? partitions.orderedTasks
                     : remainingTasks
@@ -627,8 +662,7 @@ export function BoardPlan({
                       aria-expanded={showCancelled}
                       className={cn(
                         "w-full items-center gap-1.5 rounded-xs px-1.5 py-2 text-xs text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11",
-                        partitions.orderedTasks.length > 0 &&
-                          "mt-1 border-t border-border-subtle",
+                        partitions.orderedTasks.length > 0 && "mt-1",
                       )}
                     >
                       <CollapsibleChevron open={showCancelled} />
@@ -641,9 +675,7 @@ export function BoardPlan({
                     </ItemButton>
                   </CollapsibleTrigger>
                   <CollapsibleContent>
-                    <div className="divide-y divide-border-subtle border-t border-border-subtle">
-                      {cancelledTasks.map(renderTask)}
-                    </div>
+                    <div>{cancelledTasks.map(renderTask)}</div>
                   </CollapsibleContent>
                 </Collapsible>
               )}
@@ -658,7 +690,10 @@ export function BoardPlan({
                 kind="row"
                 data-iori-action="board-activity"
                 aria-expanded={showActivity}
-                className="mt-3 w-full items-center gap-1.5 rounded-xs border-t border-border px-1.5 pt-3 pb-2 text-xs font-medium text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11"
+                className={cn(
+                  "w-full items-center gap-1.5 rounded-xs px-1.5 py-2 text-xs font-medium text-muted-foreground hover:text-foreground [@media(pointer:coarse)]:min-h-11",
+                  partitions.hasPlanTasks && "mt-3",
+                )}
               >
                 <CollapsibleChevron open={showActivity} />
                 <Activity className="size-3.5" aria-hidden="true" />

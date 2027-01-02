@@ -896,7 +896,6 @@ function HostRecords({
           )}
           {selected && currentSelection && (
             <RecordDetail
-              key={selected.key}
               axis={axis}
               split={split}
               host={host}

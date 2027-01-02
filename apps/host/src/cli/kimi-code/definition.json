@@ -58,6 +58,7 @@
     "sessionId": "session_id",
     "toolId": "tool_call_id",
     "rules": [
+      { "event": "PostCompact", "ignore": true },
       { "event": "SessionStart", "state": "idle" },
       { "event": "UserPromptSubmit", "state": "active" },
       { "event": "TurnStarted", "state": "active" },

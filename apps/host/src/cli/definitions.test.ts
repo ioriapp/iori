@@ -3,7 +3,7 @@ import { cliDefinition } from "./definition-builder.ts";
 import { formatShellCommand } from "./shell-command.ts";
 import { buildCliLaunch } from "./cli-launch.ts";
 import { startupArgumentWords } from "./team-startup-arguments.ts";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -92,6 +92,8 @@ for (const [id, promptArgs, fileOption] of [
   ["amp"],
   ["hermes", ["chat", "-q"]],
   ["vibe", ["--"]],
+  ["cursor", []],
+  ["muse-code", []],
 ] as const) {
   test(`${id} は最初の依頼がなければ入力を待ち、依頼があればその本文だけを渡す`, () => {
     const definition = cliDefinitions.find((cli) => cli.id === id)!;
@@ -117,25 +119,6 @@ for (const [id, promptArgs, fileOption] of [
     );
   });
 }
-
-test("Cursor と Muse Code は最初の依頼でチームの指示ファイルを読み、再開時は入力を待つ", () => {
-  for (const id of ["cursor", "muse-code"]) {
-    const definition = cliDefinitions.find((cli) => cli.id === id)!;
-    const launch = team(id);
-    assert.ok(definition.teamArguments!(launch).includes(read));
-    assert.ok(
-      definition.teamArguments!({ ...launch, initial }).includes(
-        read + " Then review changes",
-      ),
-    );
-    const resumed = { ...launch, resume: true };
-    assert.deepEqual(
-      definition.teamArguments!(resumed),
-      definition.teamArguments!({ ...launch, instructionFile: "" }),
-    );
-    assert.equal(definition.teamInput?.(resumed), undefined);
-  }
-});
 
 test("OpenCode は依頼なしで会話を再開してもチームの指示を設定から読み、入力を待つ", () => {
   const definition = cliDefinitions.find((cli) => cli.id === "opencode")!;
@@ -863,6 +846,210 @@ test("Claude Code のチーム起動・単独の自動化・再開で禁止ツ�
             : ["Read($HOME/.ssh/**)"],
         );
       }
+    }
+  }
+});
+
+test("チームのルールファイルと CLI ごとの配信は起動・再開で維持される", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "iori-team-rules-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const mailbox = join(directory, "mailbox");
+  await mkdir(mailbox);
+  const shell = {
+    id: "bash",
+    label: "Bash",
+    executable: "/bin/bash",
+    args: [],
+  };
+  const frontmatter = "---\ntrigger: always_on\n---\n";
+  const long = "first line\r\n" + "日本語😀".repeat(5_000) + "\nlast line\n";
+  for (const id of ["antigravity", "vibe", "cursor"]) {
+    const delivery = join(directory, id);
+    await mkdir(delivery);
+    const member = {
+      ...team(id),
+      teamFilesDirectory: delivery,
+      commandMailboxDirectory: mailbox,
+      instructionFile: join(delivery, "parent.md"),
+      trustWorkspace: true,
+    };
+    const options = {
+      cwd: directory,
+      worktreeEnvironment: {
+        IORI_PORT: "10480",
+        IORI_WORKTREE_PATH: directory,
+        IORI_ROOT_PATH: directory,
+      },
+    };
+    const definition = cliDefinitions.find((cli) => cli.id === id)!;
+    const launch = (resume: boolean, instructions: string) =>
+      buildCliLaunch(
+        definition,
+        definition.command,
+        shell,
+        "",
+        undefined,
+        true,
+        {
+          ...member,
+          resume,
+          instructions,
+          initial: resume ? undefined : "Read handoff.md.",
+        },
+        {
+          ...options,
+          arguments: resume
+            ? definition.resumeArguments!({ id: "previous" })
+            : [],
+        },
+      );
+    for (const resume of [false, true]) {
+      const launched = await launch(
+        resume,
+        id === "antigravity" && !resume ? long : member.instructions,
+      );
+      const words = startupArgumentWords(launched.command, shell)!.map(
+        ({ value }) => value,
+      );
+      assert.deepEqual(
+        words.filter((_, index) => words[index - 1] === "--add-dir"),
+        [mailbox, delivery],
+      );
+      assert.equal(words.includes("previous"), resume);
+      assert.equal(words.includes("Read handoff.md."), !resume);
+      assert.ok(!words.includes(member.instructionFile));
+      assert.equal(launched.env?.IORI_CLI_HOOK_ENV_CONTEXT, undefined);
+      assert.equal(
+        launched.env?.IORI_CLI_HOOK_INSTRUCTION_FILE,
+        (id === "cursor" && resume) || (id === "antigravity" && !resume)
+          ? member.instructionFile
+          : undefined,
+      );
+      if (id === "antigravity" && !resume) {
+        assert.equal(
+          launched.env?.IORI_CLI_HOOK_INSTRUCTION_EVENT,
+          "SessionStart",
+        );
+        assert.equal(
+          launched.env?.IORI_CLI_HOOK_INSTRUCTION_FORMAT,
+          "inject-steps",
+        );
+        assert.ok(launched.env?.IORI_CLI_HOOK_INSTRUCTION_ONCE);
+      }
+      const root = join(delivery, "AGENTS.md");
+      const rules = await readFile(root, "utf8");
+      const port = /IORI_PORT=10480/u;
+      if (process.platform !== "win32")
+        assert.equal((await stat(root)).mode & 0o777, 0o600);
+      if (id === "antigravity") {
+        assert.deepEqual(JSON.parse(words[words.indexOf("--settings") + 1]!), {
+          trustedWorkspaces: [directory, mailbox, delivery],
+        });
+        const folder = join(delivery, ".agents", "rules");
+        const segments = await readdir(folder);
+        if (!resume) {
+          assert.equal(rules, "first line\r\n");
+          assert.ok(segments.length > 1);
+          const parts = await Promise.all(
+            segments.map(async (name) => {
+              const path = join(folder, name);
+              const text = await readFile(path, "utf8");
+              assert.ok(text.startsWith(frontmatter));
+              assert.ok(Buffer.byteLength(text) <= 23_500);
+              if (process.platform !== "win32")
+                assert.equal((await stat(path)).mode & 0o777, 0o600);
+              return text.slice(frontmatter.length);
+            }),
+          );
+          const combined = rules + parts.join("");
+          assert.equal(combined.slice(0, long.length), long);
+          assert.match(combined, port);
+          continue;
+        }
+        assert.deepEqual(segments, []);
+      }
+      assert.ok(rules.startsWith(member.instructions));
+      assert.match(rules, port);
+    }
+  }
+});
+
+test("チームのシステムプロンプトを渡す CLI は再開時に同じ指示を受け取る", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "iori-team-resume-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const shell = {
+    id: "bash",
+    label: "Bash",
+    executable: "/bin/bash",
+    args: [],
+  };
+  const session = {
+    id: "last-session",
+    file: join(directory, "session.jsonl"),
+  };
+  for (const [id, version] of [
+    ["claude", "2.1.83"],
+    ["codex", "0.156.0"],
+    ["pi", "0.79.0"],
+    ["omp", "1.0.0"],
+    ["opencode", "1.2.3"],
+    ["opencode", "2.0.0"],
+    ["grok", "2.4.4"],
+    ["qoder", "1.0.0"],
+    ["codebuddy", "1.0.0"],
+  ] as const) {
+    const definition = cliDefinitions.find((cli) => cli.id === id)!;
+    const instructionFile = join(directory, "role.md");
+    const member = {
+      ...team(id),
+      teamFilesDirectory: directory,
+      instructionFile,
+    };
+    const resumeArguments = definition.resumeArguments!(session)!;
+    assert.ok(resumeArguments.length > 0, id);
+    const launched = await buildCliLaunch(
+      definition,
+      definition.command,
+      shell,
+      "",
+      version,
+      true,
+      { ...member, resume: true },
+      {
+        arguments: resumeArguments,
+        worktreeEnvironment: {
+          IORI_PORT: "10480",
+          IORI_WORKTREE_PATH: directory,
+          IORI_ROOT_PATH: directory,
+        },
+      },
+    );
+    const words = startupArgumentWords(launched.command, shell)!.map(
+      ({ value }) => value,
+    );
+    assert.deepEqual(words.slice(-resumeArguments.length), resumeArguments, id);
+    assert.equal(launched.initialInput, undefined, id);
+    switch (id) {
+      case "codex":
+        assert.ok(
+          words.includes(
+            "developer_instructions=" + JSON.stringify(member.instructions),
+          ),
+        );
+        break;
+      case "opencode":
+        assert.equal(launched.env?.IORI_TEAM_FILES_DIRECTORY, directory);
+        assert.ok(
+          JSON.parse(
+            launched.env!.OPENCODE_CONFIG_CONTENT!,
+          ).instructions.includes(instructionFile),
+        );
+        break;
+      default:
+        assert.ok(
+          words.some((word) => word.includes(instructionFile)),
+          id,
+        );
     }
   }
 });

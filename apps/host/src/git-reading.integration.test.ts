@@ -98,6 +98,52 @@ test("worktree の起点を指すブランチを優先し、ブランチが残�
   assert.ok(fallback.branches.includes(base));
 });
 
+test("起点のコミットを指すブランチがない時、親の作業ブランチから作った worktree は起点を、既定ブランチを取り込んだ worktree は既定ブランチを、HEAD がまだ無い worktree は起点を基準にする", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "iori-review-parent-base-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        ...args,
+      ],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    ).trim();
+  const commit = (message: string) => {
+    git("commit", "--allow-empty", "-m", message);
+    return git("rev-parse", "HEAD");
+  };
+  const defaultBase = async (recorded: string) => {
+    await writeFile(join(root, ".git", "iori-base-commit"), recorded + "\n");
+    return (await handleGitRead("git.branches", { root })).defaultBase;
+  };
+  git("init", "-b", "main");
+  const start = commit("start");
+  git("checkout", "-b", "parent");
+  const parent = commit("parent work");
+  git("checkout", "-b", "child");
+  commit("child work");
+  git("checkout", "parent");
+  commit("parent moved on");
+  git("checkout", "child");
+  assert.equal(await defaultBase(parent), parent);
+
+  git("checkout", "main");
+  commit("main moved on");
+  git("checkout", "-b", "feature", start);
+  commit("feature work");
+  assert.equal(await defaultBase(start), "main");
+  git("merge", "--no-ff", "-m", "take main", "main");
+  assert.equal(await defaultBase(start), "main");
+
+  git("checkout", "--orphan", "unborn");
+  assert.equal(await defaultBase(parent), parent);
+});
+
 test("内容の識別にはリンク先の本文を使わず、外部ディレクトリ内のファイルを読まない", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "iori-review-links-"));
   t.after(() => rm(home, { recursive: true, force: true }));

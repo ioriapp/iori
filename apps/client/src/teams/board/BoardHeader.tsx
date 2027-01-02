@@ -46,58 +46,57 @@ import { formatUpdatedAgo } from "./board-state.tsx";
 
 const GOAL_CLAMP_LINES = 2;
 
+function firstLine(goal: string | undefined) {
+  return goal?.trim().split(/\r?\n/u)[0]?.trim() ?? "";
+}
+
 export function BoardStickyHeader({
+  visible,
   conversation,
   activeParent,
   teamName,
-  hasPlan,
   completedTasks,
   totalTasks,
   t,
   onOpenConversation,
 }: {
+  visible: boolean;
   conversation: BoardConversation;
   activeParent?: TerminalSummary;
   teamName: string;
-  hasPlan: boolean;
   completedTasks: number;
   totalTasks: number;
   t: (key: string) => string;
   onOpenConversation: (terminalId: string) => void;
 }) {
+  const [goalOpen, setGoalOpen] = useState(false);
+  useLayoutEffect(() => {
+    setGoalOpen(false);
+  }, [conversation.id, visible]);
   const goal = conversation.plan?.goal;
-  const firstLine =
-    goal
-      ?.split(/\r?\n/u)
-      .find((line) => line.trim().length > 0)
-      ?.trim() ??
-    goal?.trim() ??
-    "";
   const fallbackTitle =
     teamName || conversation.name || activeParent?.title || "";
 
   return (
     <div
       data-iori-board-sticky-header=""
-      className="w-full border-b border-border bg-background/95 px-4 backdrop-blur-xs @3xl:px-6"
+      className={cn(
+        "w-full border-b border-border bg-background/95 px-4 backdrop-blur-xs @3xl:px-6",
+        !visible && "hidden",
+      )}
     >
-      <div
-        className={cn(
-          "flex h-9 w-full items-center justify-between gap-3",
-          !hasPlan && "mx-auto max-w-240",
-        )}
-      >
+      <div className="flex h-9 w-full items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           {goal ? (
-            <Popover>
+            <Popover open={goalOpen} onOpenChange={setGoalOpen}>
               <PopoverTrigger asChild>
                 <ItemButton
                   kind="inline"
                   data-iori-action="board-sticky-goal"
                   title={goal}
-                  className="max-w-full min-w-0 rounded-xs py-1 text-left text-xs font-medium text-foreground transition-colors hover:underline hover:underline-offset-3"
+                  className="-mx-1.5 max-w-full min-w-0 rounded-xs px-1.5 py-1 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/70"
                 >
-                  <span className="block truncate">{firstLine}</span>
+                  <span className="block truncate">{firstLine(goal)}</span>
                 </ItemButton>
               </PopoverTrigger>
               <PopoverContent
@@ -150,13 +149,11 @@ export function BoardStickyHeader({
 export function BoardHeader({
   headerRef,
   host,
-  cwd,
   parents,
   activeParent,
   conversations,
   conversation,
   teamName,
-  hasPlan,
   completedTasks,
   totalTasks,
   cancelledTasks = 0,
@@ -167,20 +164,18 @@ export function BoardHeader({
   t,
   onSelectConversation,
   onOpenConversation,
-  onOpenGit,
+  onOpenChanges,
   onOpenPr,
   onOpenCi,
   onEditTeam,
 }: {
   headerRef?: RefObject<HTMLElement | null>;
   host: string;
-  cwd: string;
   parents: TerminalSummary[];
   activeParent?: TerminalSummary;
   conversations: BoardConversation[];
   conversation: BoardConversation;
   teamName: string;
-  hasPlan: boolean;
   completedTasks: number;
   totalTasks: number;
   cancelledTasks?: number;
@@ -191,7 +186,8 @@ export function BoardHeader({
   t: (key: string) => string;
   onSelectConversation: (id: string) => void;
   onOpenConversation: (terminalId: string) => void;
-  onOpenGit: (cwd: string) => void;
+  /** Not set when the total also counts changes of other worktrees. */
+  onOpenChanges?: () => void;
   onOpenPr?: () => void;
   onOpenCi?: () => void;
   onEditTeam: (teamId: string) => void;
@@ -203,6 +199,8 @@ export function BoardHeader({
     const element = goalText.current;
     if (!element) return;
     const measure = () => {
+      // Hidden text has no size; it stays clamped until it is shown again.
+      if (!element.clientWidth) return;
       const lineHeight = Number.parseFloat(
         getComputedStyle(element).lineHeight,
       );
@@ -218,7 +216,7 @@ export function BoardHeader({
   }, [conversation.plan?.goal]);
   useEffect(() => {
     setExpandGoal(false);
-  }, [conversation.plan?.goal]);
+  }, [conversation.id, conversation.plan?.goal]);
 
   const parent =
     activeParent ??
@@ -252,7 +250,7 @@ export function BoardHeader({
       ref={headerRef}
       className="shrink-0 border-b border-border bg-background px-4 pt-2.5 pb-3 @3xl:px-6"
     >
-      <div className={cn("w-full", !hasPlan && "mx-auto max-w-240")}>
+      <div className="w-full">
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {conversations.length > 1 && (
@@ -262,22 +260,19 @@ export function BoardHeader({
               >
                 <SelectTrigger
                   aria-label={t("Conversation")}
-                  className="max-w-full min-w-0 [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:truncate"
+                  className="max-w-[min(100%,28rem)] min-w-0 [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:truncate"
                 >
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="max-w-[calc(100vw-2rem)]">
+                <SelectContent className="max-w-[min(36rem,calc(100vw-2rem))]">
                   {labels.map(({ item, terminal, start }) => {
                     const duplicate = labels.some(
                       (other) =>
                         other.item.id !== item.id && other.start === start,
                     );
-                    const title = duplicate
-                      ? item.plan?.goal ||
-                        terminal?.teamGoal ||
-                        item.name ||
-                        terminal?.title
-                      : undefined;
+                    const title =
+                      firstLine(item.plan?.goal || terminal?.teamGoal) ||
+                      (duplicate ? item.name || terminal?.title : undefined);
                     const label = [
                       ...new Set([
                         duplicate
@@ -295,7 +290,12 @@ export function BoardHeader({
                         value={item.id}
                         className="whitespace-normal wrap-anywhere"
                       >
-                        <span title={label}>{label}</span>
+                        <span
+                          title={label}
+                          className="line-clamp-2 in-data-[slot=select-trigger]:block in-data-[slot=select-trigger]:truncate"
+                        >
+                          {label}
+                        </span>
                       </SelectItem>
                     );
                   })}
@@ -331,7 +331,7 @@ export function BoardHeader({
               <ChangeAmount
                 changes={changeTotal}
                 language={language}
-                onClick={() => onOpenGit(cwd)}
+                onClick={onOpenChanges}
                 className="rounded-xs text-xs [@media(pointer:coarse)]:min-h-10"
               />
             )}
@@ -401,7 +401,7 @@ export function BoardHeader({
                 kind="inline"
                 aria-expanded={expandGoal}
                 onClick={() => setExpandGoal((open) => !open)}
-                className="mt-1 inline-flex items-center gap-1 text-left text-2xs text-muted-foreground underline underline-offset-3 transition-colors hover:text-foreground [@media(pointer:coarse)]:min-h-10"
+                className="mt-1 inline-flex items-center gap-1 text-left text-2xs text-muted-foreground transition-colors hover:text-foreground [@media(pointer:coarse)]:min-h-10"
               >
                 <CollapsibleChevron open={expandGoal} />
                 {t(expandGoal ? "Show less" : "Show all")}
@@ -453,6 +453,7 @@ export function BoardHeader({
 
         {parentFailed && (
           <AgentFailureDetail
+            key={conversation.id}
             failure={parent.cliStatus?.failure}
             t={t}
             className="mt-2.5"

@@ -10,6 +10,7 @@
 | 操作・入力       | `Button`、行内の操作は `ItemButton`、`Input`、`Textarea`、`Select`、`Switch`、`Checkbox`、`Radio`       | HTMLのbutton・input・selectを直接記述 |
 | 値のコピー       | `CopyBlock`。URLや1行のコマンドは右端、複数行のコードは右上にコピーアイコンを置く                       | コピー専用の見出し行やテキストボタン  |
 | タブ・ダイアログ | `Tabs`、`Dialog`、`DialogContent`、`DialogHeader`、`DialogBody`、`DialogFooter`                         | 画面別の色や角丸                      |
+| 補足の表示       | 説明だけなら `Tooltip`、操作できる内容は `Popover`。ホバーでも開くなら `useHoverPopover`                | 画面別の遅延やタイマー                |
 | 状態・再試行     | `Badge`、`StatusIndicator`、`AsyncState`、`LoadRecovery`                                                | 状態を色だけで表示                    |
 
 - [作業用ダイアログ](dialogs.md)の固定枠は `DialogContent` の `frame` で指定する。標準は `work`（高さ35rem）、短い選択や進捗表示は `work-compact`（高さ23.5rem）、長いフォームやプレビューは `work-tall`（高さ43.75rem）、2列のフォームは `work-wide`（幅60rem×高さ43.75rem）を使う。PCでは利用可能な領域の中央に配置し、モバイルでは全画面にする。PCで上寄せにするのはQuick OpenとFilesの検索パレットだけとする。単純な確認は既定の `confirm` を使う。
@@ -25,5 +26,11 @@
 - `CopyBlock` は[GeistのSnippet](https://vercel.com/geist/snippet)と[shadcn/uiのInput Group](https://ui.shadcn.com/docs/components/radix/input-group#inputgroupbutton)に合わせ、値とコピー操作を同じ行に置く。複数行では[shadcn/uiのコードブロック](https://github.com/shadcn-ui/ui/blob/main/apps/v4/components/copy-button.tsx)に合わせる。長い値は本文だけを横にスクロールし、アイコンの位置は固定する。画面に収まらない文字がある側だけ、本文の端をフェードさせる。「接続を確認」など別の操作は枠の外に置く。
 - タッチ操作では `Button` の透明な余白で[タップ領域](ui.md#画面の骨組み)を確保する。「行の高さ」に合わせる一覧行は `mobile` と `pointer-coarse` の両方で `min-h-touch`、仮想一覧の計測には `LIST_ROW_PROBE_CLASS` と `useRowHeight` を使う。ダイアログ下部は `DialogFooter` で44pxを確保する。
 - `AsyncState` の[0件表示](ui.md#内容の状態)は、画面・ペイン全体では中央揃え、設定の章や見出しの下のセクション内では左揃えにする。
+
+## ホバーで開く表示の遅延
+
+- `Tooltip` はすべてのOSで、ポインターを置いてから500msで開く（VS Codeの簡易ホバーとWindows標準のツールチップと同じ）。続けて別の項目へ移っても遅延を省略しない。遅延は `components/ui/tooltip.tsx` で固定し、呼び出し側では指定できない。
+- 操作できる内容を持つ `Popover` をホバーでも開くときは、`components/ui/popover.tsx` の `useHoverPopover` を使う。Windows・Linuxは500ms、macOSは1500msで開く（VS Codeの `workbench.hover.delay` と同じ）。クリック・タップ・Enter・Spaceではすぐに開閉する。ホバーで開いた後に押すと固定し、閉じた後はポインターが一度外に出るまでホバーで開かない。
+- 画面側でRadixの `Tooltip`・`HoverCard`・`Popover` を直接使うこと、遅延のpropsを指定すること、ホバーで開くためのタイマーを作ることは、ESLintの `iori/no-custom-hover-delay` で禁止する。
 
 `src/catalog/` は単体の共通部品や小さな部品状態の表示確認専用とし、画面全体の比較用モックアップや簡易ダイアログを `catalog/` 内に自作しない（`pnpm lint` で検査）。既存画面の事前比較が必要なときは仮画面を別造りせず、作業ツリーの実Clientの対象箇所だけを最小限試作して検証用Host＋WebUIで実画面の現状／提案スクリーンショットを比較する。

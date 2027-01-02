@@ -106,6 +106,15 @@ try {
 }
 try {
   const name = event ?? payload?.hook_event_name;
+  if (
+    url &&
+    oncePath &&
+    (!cli || cli === instructionCli) &&
+    (name === "PostCompact" ||
+      name === "post_compaction" ||
+      (name === "SessionStart" && payload?.source === "compact"))
+  )
+    await unlink(oncePath).catch(() => {});
   if (watch && name === "FileChanged") {
     if (
       process.env.IORI_CLI_NOTIFY_FILE &&

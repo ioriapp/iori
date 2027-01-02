@@ -314,11 +314,6 @@ test("チームの hook は起動時と再開時に指示を返し、すべて�
   const url = `http://127.0.0.1:${address.port}/`;
   const expectedEvents: string[] = [];
   for (const [id, event, expected, once] of [
-    [
-      "antigravity",
-      "SessionStart",
-      { injectSteps: [{ systemMessage: { systemMessage: content } }] },
-    ],
     ["kiro", "SessionStart", content],
     [
       "vtcode",
@@ -333,9 +328,14 @@ test("チームの hook は起動時と再開時に指示を返し、すべて�
     ["kimi-code", "UserPromptSubmit", { message: content }, true],
     ["hermes", "pre_llm_call", { context: content }, true],
     [
-      "vibe",
-      "session_start",
-      { hook_specific_output: { additional_context: content } },
+      "muse-code",
+      "SessionStart",
+      {
+        hookSpecificOutput: {
+          hookEventName: "SessionStart",
+          additionalContext: content,
+        },
+      },
     ],
   ] as const) {
     const launch = {
@@ -353,9 +353,9 @@ test("チームの hook は起動時と再開時に指示を返し、すべて�
       registeredId = id as string,
       hookUrl = url,
       instructionFile = environment.IORI_CLI_HOOK_INSTRUCTION_FILE,
+      payload = {},
     ) => {
-      const reply =
-        id === "antigravity" ? Buffer.from("{}").toString("base64url") : "-";
+      const reply = "-";
       if (hookUrl) expectedEvents.push(name);
       const result = promisify(execFile)(
         process.execPath,
@@ -373,7 +373,9 @@ test("チームの hook は起動時と再開時に指示を返し、すべて�
           },
         },
       );
-      result.child.stdin!.end(JSON.stringify({ hook_event_name: name }));
+      result.child.stdin!.end(
+        JSON.stringify({ hook_event_name: name, ...payload }),
+      );
       return (await result).stdout;
     };
     for (const resume of [false, true]) {
@@ -385,15 +387,24 @@ test("チームの hook は起動時と再開時に指示を返し、すべて�
           "\n",
         id,
       );
-      if (once) assert.equal(await call(env, event), "", id);
-      if (id === "antigravity" && !resume) {
-        assert.equal(await call(env, event, "another"), "{}\n");
-        assert.equal(await call(env, event, id, ""), "{}\n");
+      if (once) {
+        assert.equal(await call(env, event), "", id);
+        const compact = id === "kimi-code" ? "PostCompact" : "post_compaction";
+        assert.equal(await call(env, compact, "another"), "", id);
+        assert.equal(await call(env, event), "", id);
+        assert.equal(await call(env, compact), "", id);
         assert.equal(
-          await call(env, event, id, url, join(dir, "missing")),
-          "{}\n",
+          await call(env, event),
+          JSON.stringify(expected) + "\n",
+          id,
         );
-        assert.equal(await call(env, "PostToolUse"), "{}\n");
+        assert.equal(await call(env, event), "", id);
+      }
+      if (id === "muse-code") {
+        assert.equal(
+          await call(env, event, id, url, file, { source: "compact" }),
+          JSON.stringify(expected) + "\n",
+        );
       }
     }
   }
@@ -615,6 +626,21 @@ test("各 CLI の hook は割り当てたポートを毎回返し、チームの
         assert.equal(result.initialInput, undefined, id);
         assert.equal(read(await run(result.env)), role + "\n\n" + text, id);
         assert.equal(read(await run(result.env)), text, id);
+        if (id === "claude") {
+          const hook = fileURLToPath(
+            new URL("./hook-script.mjs", import.meta.url),
+          );
+          const compact = promisify(execFile)(
+            process.execPath,
+            [hook, "SessionStart", "-", id],
+            {
+              env: { ...result.env, IORI_CLI_HOOK_URL: "http://127.0.0.1:1/" },
+            },
+          );
+          compact.child.stdin!.end(JSON.stringify({ source: "compact" }));
+          assert.equal(read((await compact).stdout), role + "\n\n" + text);
+          assert.equal(read(await run(result.env)), text);
+        }
       }
     }
   }

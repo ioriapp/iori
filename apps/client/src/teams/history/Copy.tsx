@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, CircleAlert, Copy as CopyIcon } from "lucide-react";
 import { Button } from "../../components/ui/button.tsx";
 import { useUiTranslation } from "../../components/use-ui-translation.ts";
@@ -9,15 +9,28 @@ export function Copy({
   label,
   variant = "ghost",
   disabled,
+  resetKey,
 }: {
   text: string | (() => string | Promise<string>);
   label: string;
   variant?: "outline" | "ghost";
   disabled?: boolean;
+  /** The content to copy; the result of copying another one is not shown. */
+  resetKey?: string;
 }) {
   const t = useUiTranslation();
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState<"Copied" | "Could not copy.">();
+  const [shownKey, setShownKey] = useState(resetKey);
+  if (shownKey !== resetKey) {
+    setShownKey(resetKey);
+    setPending(false);
+    setFeedback(undefined);
+  }
+  const currentKey = useRef(resetKey);
+  useLayoutEffect(() => {
+    currentKey.current = resetKey;
+  }, [resetKey]);
   useEffect(() => {
     if (!feedback) return;
     const timer = window.setTimeout(() => setFeedback(undefined), 1800);
@@ -45,11 +58,11 @@ export function Copy({
         await native.clipboardWrite(
           typeof value === "string" ? value : await value,
         );
-      setFeedback("Copied");
+      if (currentKey.current === resetKey) setFeedback("Copied");
     } catch {
-      setFeedback("Could not copy.");
+      if (currentKey.current === resetKey) setFeedback("Could not copy.");
     } finally {
-      setPending(false);
+      if (currentKey.current === resetKey) setPending(false);
     }
   }
   return (

@@ -63,7 +63,8 @@ function measureFrame(box: HTMLDivElement) {
 }
 
 /** Files and Git share the same image controls and gestures. Changing the
- * source preserves zoom; a shared canvas keeps either side's scroll range. */
+ * source preserves zoom unless `resetKey` changes too; a shared canvas keeps
+ * either side's scroll range. */
 export function ImageViewport({
   image,
   locale,
@@ -72,6 +73,7 @@ export function ImageViewport({
   hideFooter,
   onDimensionsChange,
   alt,
+  resetKey,
 }: {
   image: ImageContent;
   locale: string;
@@ -80,6 +82,8 @@ export function ImageViewport({
   hideFooter?: boolean;
   onDimensionsChange?: (size?: ImageSize) => void;
   alt?: string;
+  /** A new value starts over: fitted and scrolled to the top. */
+  resetKey?: string;
 }) {
   const t = translator(locale);
   const [decoded, setDecoded] = useState<{ url?: string; size: ImageSize }>();
@@ -91,11 +95,17 @@ export function ImageViewport({
   const unavailable = Boolean(image.url && failedUrl === image.url);
   const [fit, setFit] = useState(true);
   const [scale, setScale] = useState(1);
+  const [shownKey, setShownKey] = useState(resetKey);
+  if (shownKey !== resetKey) {
+    setShownKey(resetKey);
+    setFit(true);
+    setScale(1);
+  }
   const [boxSize, setBoxSize] = useState<ImageSize>();
   const frame = useRef<HTMLDivElement>(null);
   const extent = canvasSize ?? natural;
   const fittedScale =
-    extent && boxSize
+    extent && boxSize && boxSize.width > 0 && boxSize.height > 0
       ? Math.min(
           1,
           boxSize.width / extent.width,
@@ -139,12 +149,21 @@ export function ImageViewport({
   useLayoutEffect(() => {
     const box = frame.current;
     if (!box) return;
-    const measure = () => setBoxSize(measureFrame(box).size);
+    const measure = () => {
+      const { size } = measureFrame(box);
+      if (size.width > 0 && size.height > 0) setBoxSize(size);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(box);
     return () => observer.disconnect();
   }, []);
+  useLayoutEffect(() => {
+    anchor.current = undefined;
+    if (!frame.current) return;
+    frame.current.scrollLeft = 0;
+    frame.current.scrollTop = 0;
+  }, [resetKey]);
   useLayoutEffect(() => {
     if (anchor.current && frame.current) {
       frame.current.scrollLeft = anchor.current.left;

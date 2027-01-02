@@ -47,6 +47,7 @@
   "resume": { "args": ["resume", "{sessionId}"] },
   "usage": { "script": "usage.mjs" },
   "hooks": {
+    "instruction": { "event": "SessionStart", "format": "additional-context" },
     "format": "claude-settings",
     "file": {
       "env": "XDG_CONFIG_HOME",
@@ -71,7 +72,11 @@
           "IORI_CLI_HOOK_ENV_CONTEXT",
           "IORI_CLI_HOOK_ENV_CLI",
           "IORI_CLI_HOOK_ENV_EVENT",
-          "IORI_CLI_HOOK_ENV_FORMAT"
+          "IORI_CLI_HOOK_ENV_FORMAT",
+          "IORI_CLI_HOOK_INSTRUCTION_FILE",
+          "IORI_CLI_HOOK_INSTRUCTION_CLI",
+          "IORI_CLI_HOOK_INSTRUCTION_EVENT",
+          "IORI_CLI_HOOK_INSTRUCTION_FORMAT"
         ]
       }
     },

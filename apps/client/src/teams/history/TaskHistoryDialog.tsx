@@ -153,8 +153,10 @@ export function TaskHistoryDialog(
   const returnFile = useRef<string | undefined>(undefined);
   // Nothing of the previous delegation may stay while the next one loads.
   const [shownTaskId, setShownTaskId] = useState(taskId);
+  const [switching, setSwitching] = useState(false);
   if (shownTaskId !== taskId) {
     setShownTaskId(taskId);
+    setSwitching(switching || !!entry);
     setState(undefined);
     setFailure(undefined);
     setSelected(undefined);
@@ -252,7 +254,9 @@ export function TaskHistoryDialog(
         );
       })
       .catch((error) => {
-        if (!controller.signal.aborted) setFailure(errorKey(error));
+        if (controller.signal.aborted) return;
+        setFailure(errorKey(error));
+        setSwitching(false);
       });
     return () => controller.abort();
   }, [
@@ -270,6 +274,8 @@ export function TaskHistoryDialog(
   const error = connected
     ? failure
     : "Not connected to this Host. History will reload automatically after reconnecting.";
+  // The panes stay in place, without content, while another delegation loads.
+  const placeholder = switching && !data && !error;
   function closeFile() {
     returnFile.current = file?.attachmentId;
     setView({ quote });
@@ -278,9 +284,18 @@ export function TaskHistoryDialog(
   function select(next: number) {
     if (entry) views.set(viewKey(entry.eventId), view);
     const id = entries[next]!.eventId;
+    show(id, views.get(viewKey(id)) ?? {});
+  }
+  // A row of the message list opens the message itself, not its attachment.
+  function openMessage(next: number) {
+    if (entry) views.set(viewKey(entry.eventId), { quote });
+    const id = entries[next]!.eventId;
+    show(id, { quote: views.get(viewKey(id))?.quote });
+  }
+  function show(id: string, view: View) {
     setSelected(id);
     setDetail(true);
-    setView(views.get(viewKey(id)) ?? {});
+    setView(view);
     setState((old) =>
       old && old.unread.includes(id) ? { ...old, unread: [] } : old,
     );
@@ -340,6 +355,12 @@ export function TaskHistoryDialog(
     if (props.forwardAction) props.forwardAction(action.key);
     else action.run();
   }
+  // The last delegation's actions keep their place while the next one loads.
+  const lastActions = useRef(actions);
+  useLayoutEffect(() => {
+    if (!placeholder) lastActions.current = actions;
+  });
+  const footerActions = placeholder ? lastActions.current : actions;
   const unread = state?.unread ?? [];
   const dialog = useRef<HTMLDivElement>(null);
   const ready = !!entry;
@@ -421,7 +442,7 @@ export function TaskHistoryDialog(
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-1 mobile:min-h-11">
               {mobile ? (
-                (actions.length > 0 ||
+                (footerActions.length > 0 ||
                   (detached && props.attached) ||
                   fullScreen) && (
                   <DropdownMenu>
@@ -429,6 +450,11 @@ export function TaskHistoryDialog(
                       <Button
                         variant="ghost"
                         size="icon"
+                        disabled={
+                          placeholder &&
+                          !(detached && props.attached) &&
+                          !fullScreen
+                        }
                         aria-label={t("More actions")}
                       >
                         <Ellipsis />
@@ -446,9 +472,10 @@ export function TaskHistoryDialog(
                           {t("Return to main window")}
                         </DropdownMenuItem>
                       )}
-                      {actions.map((action) => (
+                      {footerActions.map((action) => (
                         <DropdownMenuItem
                           key={action.key}
+                          disabled={placeholder}
                           className="min-h-touch"
                           onSelect={() => runAction(action)}
                         >
@@ -554,13 +581,19 @@ export function TaskHistoryDialog(
             className="flex-1"
             t={t}
             mode={
-              ready ? "ready" : error ? "error" : data ? "empty" : "loading"
+              ready || placeholder
+                ? "ready"
+                : error
+                  ? "error"
+                  : data
+                    ? "empty"
+                    : "loading"
             }
             emptyTitle={t("There is no history.")}
             errorTitle={t(error ?? "Could not load history")}
             onRetry={connected ? () => setRetry((v) => v + 1) : undefined}
           >
-            {entry && data && (
+            {(ready || placeholder) && (
               <MasterDetailLayout
                 mobileDetail={detail}
                 className={cn(
@@ -579,7 +612,7 @@ export function TaskHistoryDialog(
                   language={language}
                   index={index}
                   detail={detail}
-                  select={select}
+                  select={openMessage}
                   split={split}
                 />
                 {(split || detail) && (
@@ -637,11 +670,11 @@ export function TaskHistoryDialog(
                             <ChevronLeft />
                             {t("Previous")}
                           </Button>
-                          {index + 1} / {entries.length}
+                          {entry && `${index + 1} / ${entries.length}`}
                           <Button
                             size="xs"
                             variant="ghost"
-                            disabled={index === entries.length - 1}
+                            disabled={index >= entries.length - 1}
                             onClick={() => select(index + 1)}
                           >
                             {t("Next")}
@@ -663,7 +696,7 @@ export function TaskHistoryDialog(
                         </div>
                       )}
                     </div>
-                    {entry.hasQuotedSection && !file && (
+                    {entry?.hasQuotedSection && !file && (
                       <Tabs
                         className="mx-4 mt-1 min-w-0"
                         value={quote ? "quote" : "body"}
@@ -688,7 +721,6 @@ export function TaskHistoryDialog(
                       ref={reader}
                       split={split}
                       returnFile={returnFile}
-                      key={key}
                       positionKey={key}
                       positions={positions}
                       pages={pages}
@@ -699,7 +731,9 @@ export function TaskHistoryDialog(
                       taskId={taskId}
                       language={language}
                       t={t}
-                      legacyBody={data.legacyBodies?.get(entry.eventId)}
+                      legacyBody={
+                        entry && data?.legacyBodies?.get(entry.eventId)
+                      }
                       openFile={(item) => {
                         setDetail(true);
                         setView({ quote, fileId: item.attachmentId });
@@ -745,11 +779,12 @@ export function TaskHistoryDialog(
             </Button>
           </div>
         )}
-        {!mobile && actions.length > 0 && (
+        {!mobile && footerActions.length > 0 && (
           <DialogFooter className="border-t border-border px-5 py-3 desktop:flex-row desktop:flex-wrap desktop:justify-end">
-            {actions.map((action) => (
+            {footerActions.map((action) => (
               <Button
                 key={action.key}
+                disabled={placeholder}
                 variant="outline"
                 className="h-auto min-h-7 max-w-full whitespace-normal wrap-anywhere"
                 onClick={() => runAction(action)}

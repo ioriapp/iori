@@ -33,6 +33,7 @@ import {
 import { commitAtomicFile } from "../fs/atomic-write.ts";
 import { restoreIssueSetups } from "../automations/issue-setup.ts";
 import { copyDeliveryFile } from "../fs/delivery-file.ts";
+import { teamRequestPrompt } from "../cli/team-rules.ts";
 import { filterKittyKeyReleases } from "./kitty-key-release.ts";
 import {
   plainKey,
@@ -776,7 +777,9 @@ export class TerminalRuntime {
         resume: true,
         initial: teamPrompt
           ? // One line: cmd /c stops reading its command at a line break.
-            `Read ${options.team.instructionFile} and follow its instructions. ${options.team.initial}`
+            definition?.teamRules
+            ? options.team.initial
+            : `Read ${options.team.instructionFile} and follow its instructions. ${options.team.initial}`
           : undefined,
       },
       {
@@ -2831,7 +2834,11 @@ export class TerminalRuntime {
         automation.instruction,
       );
       initial = runtime.teamOptions
-        ? `Read ${runtime.teamOptions.team.instructionFile} and follow its instructions. Then read ${path} and follow its instructions.`
+        ? teamRequestPrompt(
+            cliDefinitions.find((definition) => definition.id === cliId),
+            runtime.teamOptions.team.instructionFile,
+            path,
+          )
         : `Read ${path} and follow its instructions.`;
     }
     return this.#clis.launch(
@@ -2841,6 +2848,7 @@ export class TerminalRuntime {
         ? {
             ...(await this.#teamLaunch(runtime.teamOptions, shell, cliId)),
             ...(initial && { initial }),
+            ...(automation && saved?.session && { resume: true }),
           }
         : undefined,
       {

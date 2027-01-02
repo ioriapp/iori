@@ -162,7 +162,10 @@ export class TeamQueries {
       repositoryName: child.repository?.external
         ? child.repository.name
         : undefined,
+      repositoryMainPath: child.repository?.mainPath,
       branch: child.branch,
+      baseCommit: child.baseCommit,
+      headCommit: child.headCommit,
       cli: cli ? withCurrentCliIcon(cli) : undefined,
       model: child.candidate?.model,
       cliStatus: terminal?.cliStatus,

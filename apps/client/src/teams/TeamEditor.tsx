@@ -1,5 +1,11 @@
 import { MasterDetailLayout } from "../components/NavList.tsx";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   DndContext,
   KeyboardSensor,
@@ -370,9 +376,19 @@ export function TeamEditor({
     if (agentsVisible) onAgentsOpened();
   }, [agentsVisible, onAgentsOpened]);
 
+  // The page's own way back (an open record or automation) goes first.
+  const childBack = useRef<() => boolean>(() => false);
+  const registerChildBack = useCallback((back: () => boolean) => {
+    childBack.current = back;
+  }, []);
+  // A layout effect, so it runs before the page shown next registers its own.
+  useLayoutEffect(() => {
+    childBack.current = () => false;
+  }, [selection.page]);
   useEffect(
     () =>
       registerBack(() => {
+        if (childBack.current()) return true;
         if (!mobileDetail) return false;
         setMobileDetail(false);
         return true;
@@ -1458,16 +1474,7 @@ export function TeamEditor({
             teams={savedTeams.map((r) => ({ ...r.saved, hidden: r.hidden }))}
             defaultTeam={data.defaultTeam}
             onOpenTerminal={onOpenTerminal}
-            registerBack={(back) =>
-              registerBack(() => {
-                if (back()) return true;
-                if (mobileDetail) {
-                  setMobileDetail(false);
-                  return true;
-                }
-                return false;
-              })
-            }
+            registerBack={registerChildBack}
             renderCandidate={(item, onChange) => {
               const showServiceTier = hasServiceTierOption(item, catalogs);
               return (
@@ -1501,16 +1508,7 @@ export function TeamEditor({
               t={t}
               language={language}
               onOpenTerminal={onOpenTerminal}
-              registerBack={(back) =>
-                registerBack(() => {
-                  if (back()) return true;
-                  if (mobileDetail) {
-                    setMobileDetail(false);
-                    return true;
-                  }
-                  return false;
-                })
-              }
+              registerBack={registerChildBack}
             />
           )}
 
