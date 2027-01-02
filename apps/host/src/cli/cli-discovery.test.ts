@@ -7,9 +7,8 @@ import type { Event } from "@iori/protocol";
 import { CliDiscovery } from "./cli-discovery.ts";
 import { cliDefinitions } from "./definitions.ts";
 
-const cursor = cliDefinitions.find((definition) => definition.id === "cursor")!;
 const grok = cliDefinitions.find((definition) => definition.id === "grok")!;
-const legacyVersion = "2026.12.04-3564be9";
+const otherVersion = "2026.12.04-3564be9";
 const unifiedVersion = "grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]";
 
 async function fixture(t: TestContext) {
@@ -46,46 +45,36 @@ async function fixture(t: TestContext) {
 
 const options = { skip: process.platform === "win32" };
 
-test(
-  "legacy Cursor is detected without detecting the other CLI",
-  options,
-  async (t) => {
-    const { discovery, shell, install, events } = await fixture(t);
-    await install("cursor-agent", legacyVersion);
-    assert.deepEqual(await discovery.list([cursor, grok], shell), [
-      "cursor-agent",
-      undefined,
-    ]);
-    assert.equal(await discovery.resolve(grok, shell), undefined);
-    assert.deepEqual(
-      events
-        .filter((event) => event.type === "cli.version")
-        .map((event) => event.cliId),
-      [cursor.id],
-    );
-  },
-);
+for (const alias of ["cursor-agent", "agent"]) {
+  test(
+    `a ${alias} command that is not Grok Build is not detected`,
+    options,
+    async (t) => {
+      const { discovery, shell, install, events } = await fixture(t);
+      await install(alias, otherVersion);
+      assert.deepEqual(await discovery.list([grok], shell), [undefined]);
+      assert.equal(await discovery.resolve(grok, shell), undefined);
+      assert.deepEqual(events, []);
+    },
+  );
 
-test(
-  "Grok Build is detected in the first list without a duplicate Cursor",
-  options,
-  async (t) => {
-    const { discovery, shell, install, events } = await fixture(t);
-    await install("cursor-agent", unifiedVersion);
-    assert.deepEqual(await discovery.list([cursor, grok], shell), [
-      undefined,
-      "cursor-agent",
-    ]);
-    assert.equal(await discovery.resolve(cursor, shell, true), undefined);
-    assert.equal(await discovery.resolve(grok, shell, true), "cursor-agent");
-    assert.deepEqual(
-      events
-        .filter((event) => event.type === "cli.version")
-        .map((event) => event.cliId),
-      [grok.id],
-    );
-  },
-);
+  test(
+    `a unified ${alias} command is detected as Grok Build in the first list`,
+    options,
+    async (t) => {
+      const { discovery, shell, install, events } = await fixture(t);
+      await install(alias, unifiedVersion);
+      assert.deepEqual(await discovery.list([grok], shell), [alias]);
+      assert.equal(await discovery.resolve(grok, shell, true), alias);
+      assert.deepEqual(
+        events
+          .filter((event) => event.type === "cli.version")
+          .map((event) => event.cliId),
+        [grok.id],
+      );
+    },
+  );
+}
 
 test(
   "the primary matching command takes precedence over its alias",
@@ -94,31 +83,21 @@ test(
     const { discovery, shell, install } = await fixture(t);
     await install("cursor-agent", unifiedVersion);
     await install("grok", unifiedVersion);
-    assert.deepEqual(await discovery.list([cursor, grok], shell), [
-      undefined,
-      "grok",
-    ]);
+    assert.deepEqual(await discovery.list([grok], shell), ["grok"]);
     assert.equal(await discovery.resolve(grok, shell), "grok");
-    await install("grok", legacyVersion);
+    await install("grok", otherVersion);
     assert.equal(await discovery.resolve(grok, shell, true), "grok");
-    assert.deepEqual(await discovery.list([cursor, grok], shell), [
-      undefined,
-      "grok",
-    ]);
+    assert.deepEqual(await discovery.list([grok], shell), ["grok"]);
   },
 );
 
 test(
-  "a failed version probe retains Cursor but does not detect Grok Build",
+  "a failed version probe does not detect Grok Build",
   options,
   async (t) => {
     const { discovery, shell, install, events } = await fixture(t);
     await install("cursor-agent", unifiedVersion, 1);
-    assert.deepEqual(await discovery.list([cursor, grok], shell), [
-      "cursor-agent",
-      undefined,
-    ]);
-    assert.equal(await discovery.resolve(cursor, shell, true), "cursor-agent");
+    assert.deepEqual(await discovery.list([grok], shell), [undefined]);
     assert.equal(await discovery.resolve(grok, shell), undefined);
     assert.deepEqual(events, []);
   },
@@ -129,21 +108,16 @@ test(
   options,
   async (t) => {
     const { discovery, shell, install, shellCalls } = await fixture(t);
-    await install("cursor-agent", legacyVersion);
-    assert.deepEqual(await discovery.list([cursor, grok], shell), [
-      "cursor-agent",
-      undefined,
-    ]);
-    const calls = await shellCalls();
-    assert.equal(await discovery.resolve(cursor, shell, true), "cursor-agent");
-    assert.equal(await shellCalls(), calls);
     await install("cursor-agent", unifiedVersion);
-    assert.equal(await discovery.resolve(cursor, shell, true), undefined);
+    assert.deepEqual(await discovery.list([grok], shell), ["cursor-agent"]);
+    const calls = await shellCalls();
     assert.equal(await discovery.resolve(grok, shell, true), "cursor-agent");
-    assert.deepEqual(await discovery.list([cursor, grok], shell), [
-      undefined,
-      "cursor-agent",
-    ]);
+    assert.equal(await shellCalls(), calls);
+    await install("cursor-agent", otherVersion);
+    assert.equal(await discovery.resolve(grok, shell, true), undefined);
+    assert.deepEqual(await discovery.list([grok], shell), [undefined]);
+    await install("cursor-agent", unifiedVersion);
+    assert.deepEqual(await discovery.list([grok], shell), ["cursor-agent"]);
   },
 );
 

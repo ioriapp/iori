@@ -205,9 +205,7 @@ function firstInstruction(
   if (!instructionFile) return initial || undefined;
   const instruction = `Read ${instructionFile} and follow its instructions.`;
   return initial
-    ? initial.startsWith(instruction)
-      ? initial
-      : `${instruction} Then ${initial[0]!.toLowerCase()}${initial.slice(1)}`
+    ? `${instruction} Then ${initial[0]!.toLowerCase()}${initial.slice(1)}`
     : instruction;
 }
 function definitionArguments(
@@ -466,7 +464,7 @@ export function cliDefinition(
     file,
     code,
     folder,
-    !!(instruction || code?.deliversInstructions),
+    !!(instruction || code?.deliversInstructions || code?.teamRules),
   );
   if (source !== "user" && !definition.worktreeContext) {
     if (instruction)

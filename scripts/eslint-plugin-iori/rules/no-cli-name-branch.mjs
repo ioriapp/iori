@@ -79,7 +79,7 @@ function hasCliNamedProperty(node) {
     const key = propertyKey(property);
     if (typeof key !== "string") return false;
     const name = key.toLowerCase();
-    return name !== "cursor" && name !== "pi" && cliNames.has(name);
+    return name !== "pi" && cliNames.has(name);
   });
 }
 

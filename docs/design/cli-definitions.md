@@ -259,16 +259,18 @@ hooks を持つ CLI は、CLI の設定へ iori の hook のコマンドを書�
 
 ## チームの指示の配信
 
-| CLI                                                                       | 起動・圧縮・再開時の配信                                                                                                                                                                                                                         |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Antigravity CLI、Mistral Vibe、Cursor CLI                                 | `--add-dir` で渡すセッション専用の `AGENTS.md` に指示とポート案内を書く。Antigravity CLIは新規起動時の `SessionStart` hookでも指示を渡す。Cursor CLIは再開時の `sessionStart` hookでも指示を渡す。単独の会話には起動時のhookでポートを案内する。 |
-| Muse Code                                                                 | `SessionStart` hookで起動・再開・圧縮後の継続時に指示を渡す。                                                                                                                                                                                    |
-| Kimi Code、Hermes Agent                                                   | `UserPromptSubmit`、`pre_llm_call` でそれぞれ一度だけ指示を渡す。CLIから圧縮完了の通知を受けた時は、次の配信対象のhookで一度だけ渡し直す。                                                                                                       |
-| Claude Code、Codex、Pi、omp、OpenCode V1/V2、Grok Build、Qoder、CodeBuddy | システムプロンプトの引数や設定、プラグインで指示を渡す。ユーザーの既存引数との競合でhookへ切り替えるCLIは、そのCLIから圧縮完了または圧縮後の再開の通知を受けた時に指示を渡し直す。                                                               |
+| CLI                                                                       | 起動・圧縮・再開時の配信                                                                                                                                                                     |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Antigravity CLI、Mistral Vibe                                             | `--add-dir` で渡す隔離した配信フォルダーの `AGENTS.md` に、役割の指示とポート案内を書く。Antigravity CLIは下のとおり23,500バイトを超える分を `.agents/rules/` へ分ける。hookでは配信しない。 |
+| Muse Code                                                                 | `SessionStart` hookで起動・再開・圧縮後の継続時に指示を渡す。                                                                                                                                |
+| Kimi Code、Hermes Agent                                                   | `UserPromptSubmit`、`pre_llm_call` でそれぞれ一度だけ指示を渡す。CLIから圧縮完了の通知を受けた時は、次の配信対象のhookで一度だけ渡し直す。                                                   |
+| Claude Code、Codex、Pi、omp、OpenCode V1/V2、Grok Build、Qoder、CodeBuddy | システムプロンプトの引数や設定、プラグインで指示を渡す。ユーザーの既存引数との競合でhookへ切り替えるCLIは、そのCLIから圧縮完了または圧縮後の再開の通知を受けた時に指示を渡し直す。           |
 
 Antigravity CLIのファイルはUTF-8で1ファイル23,500バイト以内とする。長い指示は可能な限り改行で分け、行が長ければ文字の境界で分ける。先頭以外は `.agents/rules/` に `always_on` のルールとして保存する。各ファイルは読み込み側に書き込み途中の内容が見えないように置き換え、不要になった分割ファイルは削除する。
 
-対象CLIの仕様は [Antigravity CLIのルール](https://antigravity.google/docs/rules/?tab=cli)、[Mistral Vibeの設定](https://docs.mistral.ai/vibe/code/cli/configuration)、[Cursor CLIのhooks](https://cursor.com/changelog/cli-jan-16-2026)、[Kimi Codeのhooks](https://moonshotai.github.io/kimi-code/en/customization/hooks.html)、[Hermes Agentのhooks](https://hermesagent.com/docs/user-guide/features/hooks)に記載されている。実CLIで確認できた範囲は[他社のCLIの互換の監視](../../verification/README.md#他社の-cli-の互換の監視)を参照する。
+役割の指示をhook・プラグイン・システムプロンプト・`AGENTS.md` のいずれかで配信するCLIでは、初回依頼・親の引き継ぎ・Automationの実行で `Read <parent.md>` を二重に付けない。依頼のファイルだけを読ませる。
+
+対象CLIの仕様は [Antigravity CLIのルール](https://antigravity.google/docs/rules/?tab=cli)、[Mistral Vibeの設定](https://docs.mistral.ai/vibe/code/cli/configuration)、[Kimi Codeのhooks](https://moonshotai.github.io/kimi-code/en/customization/hooks.html)、[Hermes Agentのhooks](https://hermesagent.com/docs/user-guide/features/hooks)に記載されている。実CLIで確認できた範囲は[他社のCLIの互換の監視](../../verification/README.md#他社の-cli-の互換の監視)を参照する。
 
 ## プラグインだけを持つ CLI
 
@@ -357,7 +359,7 @@ Antigravity CLIのファイルはUTF-8で1ファイル23,500バイト以内と�
 
 ## 正式対応との関係
 
-- 正式対応の7つ（Claude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Build）も、定義ファイルで表せる部分（名前・コマンド・モデルの引数・最初の指示・指示のファイル・再開・`managedArguments`）は定義ファイルで書く。hooks の対応はコードに残す。CLI の名前で分かれる処理が定義ファイルと各 CLI のフォルダーに集まり、共通の処理との境界が見えるようになる。
+- 正式対応の6つ（Claude Code・Codex・Pi・OpenCode・Antigravity CLI・Grok Build）も、定義ファイルで表せる部分（名前・コマンド・モデルの引数・最初の指示・指示のファイル・再開・`managedArguments`）は定義ファイルで書く。hooks の対応はコードに残す。CLI の名前で分かれる処理が定義ファイルと各 CLI のフォルダーに集まり、共通の処理との境界が見えるようになる。
 - 次の処理は、正式対応のコードに残す。
   - 利用枠: Codex の app-server、Claude Code の `/usage`、Antigravity CLI の `usage --json` と `/credits`、OpenCode の `api experimental.usage.limits`、Grok Build の `grok usage --json`（未ログインの場合は表示しない）
   - トークン量: Claude Code・Codex・Pi の会話ファイルの読み取り
@@ -376,7 +378,7 @@ Antigravity CLIのファイルはUTF-8で1ファイル23,500バイト以内と�
 ## 今後
 
 - 同梱の定義を本物の CLI で確かめ（まず omp）、出た不足だけ定義の書き方（`rules` の項目など）を広げる。
-- 正式対応の7つの hooks の対応はコードに残し、定義ファイルへは移さない。規則で書けない判断（道具の中身、直前の状態、道具の名前による質問待ち、出来事ごとの返事、Esc）が大半で、移してもユーザーに得が無いためである。
+- 正式対応の6つの hooks の対応はコードに残し、定義ファイルへは移さない。規則で書けない判断（道具の中身、直前の状態、道具の名前による質問待ち、出来事ごとの返事、Esc）が大半で、移してもユーザーに得が無いためである。
 
 ## 決めていないこと
 
@@ -386,8 +388,8 @@ Antigravity CLIのファイルはUTF-8で1ファイル23,500バイト以内と�
 
 - [Claude Code の hooks](https://code.claude.com/docs/en/hooks)：`claude-settings` の元の形。
 - [Qoder CLI の hooks](https://docs.qoder.com/cli/hooks)：設定の構造・出来事名・`session_id` などの共通項目が Claude Code と同じ。置き場所は `~/.qoder/settings.json`。
-- [Grok Build の hooks](https://docs.x.ai/build/features/hooks)：自分の `~/.grok/hooks/*.json` に加え、Claude Code の `.claude/settings.json` と Cursor の hooks も読む。payload は `sessionId` などの camelCase。
+- [Grok Build の hooks](https://docs.x.ai/build/features/hooks)：自分の `~/.grok/hooks/*.json` に加え、Claude Code の `.claude/settings.json` も読む。payload は `sessionId` などの camelCase。
 - [Amp の Plugin API](https://ampcode.com/docs/plugin-api)：`~/.config/amp/plugins/` の TypeScript。`agent.end` にトークン量は無い。
 - [omp の hooks](https://omp.sh/docs/hooks)：TypeScript・JavaScript のモジュール。`agent_end` の応答にモデル名とトークン量が入る。
-- [Agent Plugins](https://agent-plugins.org/)：Amazon・Cursor・Microsoft・OpenAI・Vercel が保守する、Skill と MCP をまとめる共通の形（1.0.0）。hooks は定めていないので、今は採らない。hooks を定めたら、定義ファイルとの関係を見直す。
+- [Agent Plugins](https://agent-plugins.org/)：Amazon・Microsoft・OpenAI・Vercel が保守する、Skill と MCP をまとめる共通の形（1.0.0）。hooks は定めていないので、今は採らない。hooks を定めたら、定義ファイルとの関係を見直す。
 - [Orca の起動の定義](https://github.com/stablyai/orca/blob/main/src/shared/tui-agent-config.ts)：約45の CLI の起動を値の表で持ち、状態の取得は約20の CLI で個別のコードを持つ。

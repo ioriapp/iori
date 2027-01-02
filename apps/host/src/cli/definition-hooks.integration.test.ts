@@ -156,7 +156,7 @@ test(
       // Built-in removal must keep the other Host's same built-in as well.
       // A Host prepares its previously opened CLIs concurrently on startup.
       // No held promises or fake delay: these are the real install paths.
-      const ids = ["claude", "cursor", "antigravity", "pi", "opencode"];
+      const ids = ["claude", "codebuddy", "antigravity", "pi", "opencode"];
       const prepare = (root: string) =>
         Promise.all(
           ids.map(async (id) => {
@@ -174,12 +174,12 @@ test(
         const record = JSON.parse(await readFile(join(registry, file), "utf8"));
         for (const id of ids)
           assert.ok(record.clis.includes(id), `missing CLI: ${id}`);
-        for (const id of ["claude", "cursor", "antigravity"])
+        for (const id of ["claude", "codebuddy", "antigravity"])
           assert.ok(record.hooks[id], `missing hooks: ${id}`);
       }
       const sharedFiles = [
         join(home, ".claude", "settings.json"),
-        join(home, ".cursor", "hooks.json"),
+        join(home, ".codebuddy", "settings.json"),
         join(home, ".gemini", "config", "hooks.json"),
         join(home, ".pi", "agent", "extensions", "iori-agent-status.ts"),
         join(home, ".config", "opencode", "plugins", "iori-status.js"),
@@ -192,10 +192,7 @@ test(
         await Promise.all(sharedFiles.map((file) => readFile(file, "utf8"))),
         beforeRemoval,
       );
-      const cursorFile = join(home, ".cursor", "hooks.json");
-      const cursorBefore = await readFile(cursorFile, "utf8");
       await removeCliHooks(shell, second);
-      assert.equal(await readFile(cursorFile, "utf8"), cursorBefore);
       await readFile(script);
       assert.deepEqual(
         await Promise.all(sharedFiles.map((file) => readFile(file, "utf8"))),
@@ -392,7 +389,7 @@ for (const id of ["pi", "omp"])
         },
       );
       const text =
-        "This worktree is allocated ports 31600-31609 via the IORI_PORT environment variable (IORI_PORT=31600). When starting development servers or test services, prefer ports in this range. When sharing a web page or mockup for the user to inspect, serve it on a port in this range and share the http://localhost:<port>/ URL instead of a file:// path.";
+        "Worktree ports: 31600-31609 (IORI_PORT=31600). Use this range for dev/test servers and share user-facing pages as http://localhost:<port>/ (not file://).";
       assert.deepEqual(
         JSON.parse(output),
         id === "pi"

@@ -36,7 +36,6 @@ export const capabilities = {
   pi: { fakeModel: true, approval: false },
   opencode: { fakeModel: true, approval: true },
   omp: { fakeModel: true, approval: true },
-  cursor: { fakeModel: false, catalog: "ログインが要るので確かめない" },
   antigravity: { fakeModel: false, catalog: "ログインが要るので確かめない" },
   "muse-code": { fakeModel: false, catalog: "ログインが要るので確かめない" },
 };

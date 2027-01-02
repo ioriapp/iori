@@ -247,7 +247,7 @@ async function launchAndVerifyCodexResume(
   });
   assert.match(
     allLaunches[0].context,
-    new RegExp(`allocated ports ${folder.port}-${folder.port + 9} via`, "u"),
+    new RegExp(`Worktree ports: ${folder.port}-${folder.port + 9} `, "u"),
   );
   assert.equal(allLaunches[1].context, allLaunches[0].context);
   assert.ok(

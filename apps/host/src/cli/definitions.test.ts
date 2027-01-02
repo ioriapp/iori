@@ -3,6 +3,7 @@ import { cliDefinition } from "./definition-builder.ts";
 import { formatShellCommand } from "./shell-command.ts";
 import { buildCliLaunch } from "./cli-launch.ts";
 import { startupArgumentWords } from "./team-startup-arguments.ts";
+import { portContext, worktreeContextText } from "./worktree-context.ts";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -92,7 +93,6 @@ for (const [id, promptArgs, fileOption] of [
   ["amp"],
   ["hermes", ["chat", "-q"]],
   ["vibe", ["--"]],
-  ["cursor", []],
   ["muse-code", []],
 ] as const) {
   test(`${id} は最初の依頼がなければ入力を待ち、依頼があればその本文だけを渡す`, () => {
@@ -180,7 +180,7 @@ test("追加の起動引数と設定はユーザーの指示とチームの指�
     else process.env.OPENCODE_CONFIG_CONTENT = config;
   });
   const text =
-    "This worktree is allocated ports 21560-21569 via the IORI_PORT environment variable (IORI_PORT=21560). When starting development servers or test services, prefer ports in this range. When sharing a web page or mockup for the user to inspect, serve it on a port in this range and share the http://localhost:<port>/ URL instead of a file:// path.";
+    "Worktree ports: 21560-21569 (IORI_PORT=21560). Use this range for dev/test servers and share user-facing pages as http://localhost:<port>/ (not file://).";
   const shell = {
     id: "bash",
     label: "Bash",
@@ -207,7 +207,7 @@ test("追加の起動引数と設定はユーザーの指示とチームの指�
   assert.equal(legacy.env?.IORI_PORT, worktreeEnvironment.IORI_PORT);
   assert.equal(legacy.env?.IORI_CLI_HOOK_ENV_CONTEXT, undefined);
   assert.match(legacy.command, /developer_instructions=mine/u);
-  assert.doesNotMatch(legacy.command, /allocated ports/u);
+  assert.doesNotMatch(legacy.command, /Worktree ports/u);
   for (const id of ["opencode", "grok"]) {
     const definition = cliDefinitions.find((cli) => cli.id === id)!;
     const member = {
@@ -286,7 +286,7 @@ test("追加の起動引数と設定はユーザーの指示とチームの指�
       assert.equal(
         ready.env!.IORI_CLI_HOOK_ENV_CONTEXT,
         text +
-          "\nWhen the user explicitly shares a Web Preview tab with you, use `iori preview --help` to inspect or interact with it.",
+          "\nWhen a Web Preview tab is shared with you, use `iori preview --help`.",
       );
     }
   }
@@ -863,7 +863,7 @@ test("チームのルールファイルと CLI ごとの配信は起動・再開
   };
   const frontmatter = "---\ntrigger: always_on\n---\n";
   const long = "first line\r\n" + "日本語😀".repeat(5_000) + "\nlast line\n";
-  for (const id of ["antigravity", "vibe", "cursor"]) {
+  for (const id of ["antigravity", "vibe"]) {
     const delivery = join(directory, id);
     await mkdir(delivery);
     const member = {
@@ -919,23 +919,7 @@ test("チームのルールファイルと CLI ごとの配信は起動・再開
       assert.equal(words.includes("Read handoff.md."), !resume);
       assert.ok(!words.includes(member.instructionFile));
       assert.equal(launched.env?.IORI_CLI_HOOK_ENV_CONTEXT, undefined);
-      assert.equal(
-        launched.env?.IORI_CLI_HOOK_INSTRUCTION_FILE,
-        (id === "cursor" && resume) || (id === "antigravity" && !resume)
-          ? member.instructionFile
-          : undefined,
-      );
-      if (id === "antigravity" && !resume) {
-        assert.equal(
-          launched.env?.IORI_CLI_HOOK_INSTRUCTION_EVENT,
-          "SessionStart",
-        );
-        assert.equal(
-          launched.env?.IORI_CLI_HOOK_INSTRUCTION_FORMAT,
-          "inject-steps",
-        );
-        assert.ok(launched.env?.IORI_CLI_HOOK_INSTRUCTION_ONCE);
-      }
+      assert.equal(launched.env?.IORI_CLI_HOOK_INSTRUCTION_FILE, undefined);
       const root = join(delivery, "AGENTS.md");
       const rules = await readFile(root, "utf8");
       const port = /IORI_PORT=10480/u;
@@ -1052,4 +1036,152 @@ test("チームのシステムプロンプトを渡す CLI は再開時に同じ
         );
     }
   }
+});
+
+const request = "Read /delivery/request.md and follow its instructions.";
+
+/** Counts each text in everything that one launch hands to the CLI. */
+async function launchedTexts(
+  definition: CliDefinition,
+  savedArguments: string,
+  version: string | undefined,
+  member: TeamLaunch,
+) {
+  const launched = await buildCliLaunch(
+    definition,
+    definition.command,
+    bash,
+    savedArguments,
+    version,
+    true,
+    member,
+    {
+      cwd: member.teamFilesDirectory,
+      worktreeEnvironment: {
+        IORI_PORT: "10480",
+        IORI_WORKTREE_PATH: member.teamFilesDirectory,
+        IORI_ROOT_PATH: member.teamFilesDirectory,
+      },
+    },
+  );
+  const words = argv(launched.command);
+  const config = JSON.parse(launched.env?.OPENCODE_CONFIG_CONTENT ?? "{}");
+  // A file counts only when the launch makes the CLI read it.
+  const files = [
+    ...words
+      .filter((_, index) => words[index - 1] === "--add-dir")
+      .map((directory) => join(directory, "AGENTS.md")),
+    ...(config.instructions ?? []),
+  ];
+  const texts = [
+    ...words,
+    launched.initialInput ?? "",
+    ...Object.values(launched.env ?? {}),
+    ...(await Promise.all(
+      files.map((file) => readFile(file, "utf8").catch(() => "")),
+    )),
+  ];
+  return (...values: string[]) =>
+    texts.reduce(
+      (total, text) =>
+        total +
+        values.reduce((sum, value) => sum + text.split(value).length - 1, 0),
+      0,
+    );
+}
+
+test("全登録 CLI のチーム起動・再開で、役割指示とポート案内をそれぞれ 1 経路だけで渡す", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "iori-single-delivery-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const config = process.env.OPENCODE_CONFIG_CONTENT;
+  delete process.env.OPENCODE_CONFIG_CONTENT;
+  t.after(() => {
+    if (config !== undefined) process.env.OPENCODE_CONFIG_CONTENT = config;
+  });
+  let cases = 0;
+  for (const definition of cliDefinitions) {
+    const option = definitionInfo(definition)!.file.launch.instructionFile?.[0];
+    const roleNames =
+      typeof definition.worktreeContext === "object" &&
+      typeof definition.worktreeContext.role === "object"
+        ? definition.worktreeContext.role.names
+        : [];
+    const conflicts = [
+      ...new Set([
+        ...(definition.id === "codex"
+          ? ["-c developer_instructions=custom"]
+          : []),
+        ...(option ? [`${option} custom.md`] : []),
+        ...roleNames.map((name) => `${name} custom.md`),
+        ...(definition.worktreeContext === "rules" ? ["-- prompt"] : []),
+      ]),
+    ];
+    for (const version of definition.id === "opencode"
+      ? ["1.2.3", "2.4.4"]
+      : ["2.4.4"])
+      for (const savedArguments of ["", ...conflicts])
+        for (const resume of [false, true])
+          for (const initial of [undefined, request]) {
+            const label = JSON.stringify({
+              cli: definition.id,
+              version,
+              savedArguments,
+              resume,
+              initial,
+            });
+            const directory = join(root, String(cases++));
+            await mkdir(directory);
+            const member = {
+              ...team(definition.id),
+              teamFilesDirectory: directory,
+              resume,
+              initial,
+            };
+            const count = await launchedTexts(
+              definition,
+              savedArguments,
+              version,
+              member,
+            );
+            assert.equal(
+              count(member.instructionFile, member.instructions),
+              1,
+              `role: ${label}`,
+            );
+            const ports = count("IORI_PORT=10480");
+            if (definition.worktreeContext || definition.teamRules)
+              assert.equal(ports, 1, `ports: ${label}`);
+            else assert.ok(ports <= 1, `ports: ${label}`);
+            assert.equal(count(request), initial ? 1 : 0, `request: ${label}`);
+          }
+  }
+  t.diagnostic(`${cliDefinitions.length} CLIs, ${cases} launches`);
+});
+
+test("配信経路を持たないユーザー定義 CLI は新規起動の最初の入力で役割指示を一度だけ読み、再開では読まない", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "iori-user-delivery-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const launch of [
+    {},
+    { initialPrompt: { mode: "argument", args: ["--prompt", "{prompt}"] } },
+  ]) {
+    const definition = customDefinition({ launch });
+    for (const resume of [false, true])
+      for (const initial of [undefined, request]) {
+        const count = await launchedTexts(definition, "", undefined, {
+          ...team(definition.id),
+          teamFilesDirectory: directory,
+          resume,
+          initial,
+        });
+        const label = JSON.stringify({ launch, resume, initial });
+        assert.equal(count(read), resume ? 0 : 1, label);
+        assert.equal(count("/delivery/request.md"), initial ? 1 : 0, label);
+      }
+  }
+});
+
+test("ポートと Web Preview の案内は上限のバイト数に収まる", () => {
+  assert.ok(Buffer.byteLength(portContext(10200)) <= 180);
+  assert.ok(Buffer.byteLength(worktreeContextText(10200, true)) <= 260);
 });

@@ -97,7 +97,7 @@ IORI_CLI_COMPAT_ROOT=<リポジトリの外のディスクの場所> node script
 
 iori がモデルへ渡す指示を変えたときだけ、親が試験用の Claude の専用トークンを使い、`node scripts/cli-compat.mjs --only=claude --real-model` を Release と別に実行する。結果は `real-model-latest.json` に保存する。Owner の CLI のログインは試験で使わない。
 
-チームの役割指示は、Host APIの試験で親・子の起動、子の再開、親の引き継ぎ、Host再起動後の配信を確認する。単体試験ではCLIへ渡す起動引数・環境変数と、圧縮通知を受けたhookが指示を再配信することを確認する。Antigravity CLI 1.6.7は隔離したHOMEで認証が必要だったため、`--add-dir` のルールが実際の会話に反映されるかは未確認。Amp・Kiro・VT Codeも実CLIでの圧縮・再開後の配信は未確認。
+チームの役割指示は、Host APIの試験で親・子の起動、子の再開、親の引き継ぎ、Host再起動後の配信を確認する。単体試験ではCLIへ渡す起動引数・環境変数と、圧縮通知を受けたhookが指示を再配信することを確認する。隔離したHOMEの自動試験ではAntigravity CLI 1.6.7が認証を求めるため起動引数とファイル生成までを検査し、ログイン済みの実セッションでは `--add-dir` 配下の `AGENTS.md` が `<user_rules>` に全文展開されコンテキスト圧縮後も維持されることを確認済み。Amp・Kiro・VT Codeは実CLIでの圧縮・再開後の配信が未確認。
 
 ## シェルの初期化
 

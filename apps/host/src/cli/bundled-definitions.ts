@@ -5,7 +5,6 @@ import { code as claude } from "./claude/definition.ts";
 import { code as codex } from "./codex/definition.ts";
 import { code as pi } from "./pi/definition.ts";
 import { code as opencode } from "./opencode/definition.ts";
-import { code as cursor } from "./cursor/definition.ts";
 import { code as antigravity } from "./antigravity/definition.ts";
 import { code as qoder } from "./qoder/definition.ts";
 import { code as codebuddy } from "./codebuddy/definition.ts";
@@ -33,7 +32,6 @@ const registrations: (CliCode | string)[] = [
   codex,
   pi,
   opencode,
-  cursor,
   antigravity,
   grok,
   qoder,

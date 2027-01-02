@@ -21,7 +21,6 @@ import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { hookInstallContext, removeCliHooks } from "./hook-install.ts";
 import { hooks as antigravity } from "./antigravity/hooks.ts";
-import { hooks as cursor } from "./cursor/hooks.ts";
 import { hooks as claude } from "./claude/hooks.ts";
 import { cliDefinitions } from "./definitions.ts";
 
@@ -101,23 +100,15 @@ test("ioriの外のhookで応答欠落・大きい入力のEPIPE・撤去後の�
       args: [],
     };
     const agyContext = await hookInstallContext(shell, "antigravity");
-    const cursorContext = await hookInstallContext(shell, "cursor");
     await antigravity.install(agyContext);
-    await cursor.install(cursorContext);
     const agy = JSON.parse(
       await readFile(join(home, ".gemini/config/hooks.json"), "utf8"),
     )["iori-status"];
-    const cur = JSON.parse(
-      await readFile(join(home, ".cursor/hooks.json"), "utf8"),
-    ).hooks;
     assert.equal(agy.PreToolUse, undefined);
     for (const [command, expected] of [
       [agy.PostToolUse[0].hooks[0].command, {}],
       [agy.Stop[0].command, { decision: "" }],
       [agy.PostInvocation[0].command, {}],
-      [cur.beforeSubmitPrompt[0].command, { continue: true }],
-      [cur.sessionStart[0].command, {}],
-      [cur.stop[0].command, {}],
     ]) {
       const child = spawn("/bin/sh", ["-c", command], {
         env: { ...process.env, IORI_CLI_HOOK_URL: "" },
@@ -152,9 +143,9 @@ test("ioriの外のhookで応答欠落・大きい入力のEPIPE・撤去後の�
       child.stdin.destroy();
     }
     await antigravity.remove(agyContext);
-    await cursor.remove(cursorContext);
-    for (const path of [".gemini/config/hooks.json", ".cursor/hooks.json"])
-      await assert.rejects(readFile(join(home, path)), { code: "ENOENT" });
+    await assert.rejects(readFile(join(home, ".gemini/config/hooks.json")), {
+      code: "ENOENT",
+    });
   } finally {
     if (original === undefined) delete process.env.HOME;
     else process.env.HOME = original;
@@ -220,7 +211,7 @@ test("Codexの信頼解除でユーザーの設定とコメントを保ち、設
       args: [],
     };
     const ctx = await hookInstallContext(shell, "claude");
-    const cursorContext = await hookInstallContext(shell, "cursor");
+    const agyContext = await hookInstallContext(shell, "antigravity");
     const path = join(home, ".claude/settings.json");
     const target = join(home, "dotfiles/claude-settings.json");
     await mkdir(join(home, ".claude"));
@@ -232,7 +223,7 @@ test("Codexの信頼解除でユーザーの設定とコメントを保ち、設
     const installed = await stat(target);
     await claude.install(ctx);
     assert.equal((await stat(target)).mtimeMs, installed.mtimeMs);
-    await cursor.install(cursorContext);
+    await antigravity.install(agyContext);
     const codex = join(home, ".codex");
     await mkdir(codex);
     const key = join(codex, "hooks.json") + ":Stop:0";
@@ -269,10 +260,10 @@ test("Codexの信頼解除でユーザーの設定とコメントを保ち、設
         "# retain this comment\n# and this comment\n\n" +
         settings,
     );
-    await assert.rejects(readFile(join(home, ".cursor/hooks.json")), {
+    await assert.rejects(readFile(join(home, ".gemini/config/hooks.json")), {
       code: "ENOENT",
     });
-    await cursor.install(cursorContext);
+    await antigravity.install(agyContext);
     await writeFile(
       join(codex, "iori-hook-trust.json"),
       JSON.stringify([{ key, hash: "iori-hash" }]),
@@ -282,7 +273,7 @@ test("Codexの信頼解除でユーザーの設定とコメントを保ち、設
     await assert.rejects(readFile(join(codex, "iori-hook-trust.json")), {
       code: "ENOENT",
     });
-    await assert.rejects(readFile(join(home, ".cursor/hooks.json")), {
+    await assert.rejects(readFile(join(home, ".gemini/config/hooks.json")), {
       code: "ENOENT",
     });
   } finally {
@@ -472,7 +463,7 @@ test("Amp は最初の agent.start だけに非表示のチームの指示を返
     {
       message: {
         content:
-          "Team context\n\nThis worktree is allocated ports 16500-16509 via the IORI_PORT environment variable (IORI_PORT=16500). When starting development servers or test services, prefer ports in this range. When sharing a web page or mockup for the user to inspect, serve it on a port in this range and share the http://localhost:<port>/ URL instead of a file:// path.",
+          "Team context\n\nWorktree ports: 16500-16509 (IORI_PORT=16500). Use this range for dev/test servers and share user-facing pages as http://localhost:<port>/ (not file://).",
         display: false,
       },
     },
@@ -487,7 +478,7 @@ test("各 CLI の hook は割り当てたポートを毎回返し、チームの
   const file = join(dir, "role.md");
   await writeFile(file, role);
   const text =
-    "This worktree is allocated ports 12340-12349 via the IORI_PORT environment variable (IORI_PORT=12340). When starting development servers or test services, prefer ports in this range. When sharing a web page or mockup for the user to inspect, serve it on a port in this range and share the http://localhost:<port>/ URL instead of a file:// path.";
+    "Worktree ports: 12340-12349 (IORI_PORT=12340). Use this range for dev/test servers and share user-facing pages as http://localhost:<port>/ (not file://).";
   const shell = {
     id: "bash",
     label: "Bash",
@@ -510,7 +501,6 @@ test("各 CLI の hook は割り当てたポートを毎回返し、チームの
       "SessionStart",
       (s: string) => JSON.parse(s).injectSteps[0].systemMessage.systemMessage,
     ],
-    ["cursor", "sessionStart", (s: string) => JSON.parse(s).additional_context],
     ["kiro", "SessionStart", (s: string) => s.trimEnd()],
     [
       "vtcode",
@@ -574,7 +564,7 @@ test("各 CLI の hook は割り当てたポートを毎回返し、チームの
     assert.equal(single.initialInput, undefined, id);
     assert.equal(read(await run(single.env)), text, id);
     assert.equal(await run(single.env, ""), "", id);
-    assert.doesNotMatch(single.command, /allocated ports|Read .*instructions/u);
+    assert.doesNotMatch(single.command, /Worktree ports|Read .*instructions/u);
     if (
       [
         "claude",

@@ -72,7 +72,7 @@ fn local_targets_require_existing_absolute_paths_of_the_right_type() {
 fn local_position_syntax_and_colon_collisions() {
     let mut r = file("/日本 語/#?%.rs");
     let args = |kind, r: &Request| launch::arguments(kind, r, None).unwrap();
-    for kind in ["vscode", "vscode-insiders", "vscodium", "cursor"] {
+    for kind in ["vscode", "vscode-insiders", "vscodium"] {
         assert_eq!(args(kind, &r), ["--goto", "/日本 語/#?%.rs:3:1"]);
     }
     for kind in ["zed", "sublime"] {
@@ -94,7 +94,7 @@ fn local_position_syntax_and_colon_collisions() {
     assert_eq!(args("vscode", &r), ["--goto", "/a.code-workspace:1:1"]);
     assert_eq!(args("zed", &r), ["/a.code-workspace"]);
     r.target_kind = Target::Folder;
-    assert_eq!(args("cursor", &r), ["/a.code-workspace"]);
+    assert_eq!(args("vscode", &r), ["/a.code-workspace"]);
 }
 
 #[test]
@@ -150,7 +150,7 @@ fn ssh_paths_encode_components_and_preserve_drive_and_position_syntax() {
     let mut r = file("/日 #?%:x.rs");
     r.mode = ExternalEditorMode::Ssh;
     let args = |kind, r: &Request| ssh::arguments(kind, r, "dev@host:22").unwrap();
-    for kind in ["vscode", "vscode-insiders", "vscodium", "cursor"] {
+    for kind in ["vscode", "vscode-insiders", "vscodium"] {
         assert_eq!(
             args(kind, &r),
             [
@@ -166,7 +166,7 @@ fn ssh_paths_encode_components_and_preserve_drive_and_position_syntax() {
     );
     r.path = "/a:123".into();
     assert_eq!(
-        args("cursor", &r),
+        args("vscode", &r),
         [
             "--file-uri",
             "vscode-remote://ssh-remote+dev@host:22/a%3A123"

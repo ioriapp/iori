@@ -19,7 +19,6 @@ const PRODUCTS: &[(&str, &str, Option<&str>)] = &[
     ("vscode", "VS Code", Some("Remote - SSH")),
     ("vscode-insiders", "VS Code Insiders", Some("Remote - SSH")),
     ("vscodium", "VSCodium", Some("Open Remote - SSH")),
-    ("cursor", "Cursor", Some("Anysphere Remote - SSH")),
     ("zed", "Zed", None),
     ("sublime", "Sublime Text", None),
     ("intellij-idea", "IntelliJ IDEA", None),
@@ -63,13 +62,6 @@ fn excluded(kind: &str, path: &Path) -> bool {
     path.iter().any(|part| {
         let part = part.to_string_lossy().to_ascii_lowercase();
         match kind {
-            "cursor" => {
-                let name = part.trim_start_matches('.');
-                name == "grok"
-                    || name.starts_with("grok.")
-                    || name.starts_with("grok-")
-                    || name.starts_with("cursor-agent")
-            }
             "zed" => {
                 part == "zfs" || part.starts_with("zfs-") || part == "openzfs" || part == "sbin"
             }

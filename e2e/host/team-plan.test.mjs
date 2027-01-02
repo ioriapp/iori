@@ -86,7 +86,7 @@ test("plan add --first と plan move で計画の順を変え、番号を保っ�
     const parent = await launchParent(client, dataRoot);
     assert.match(
       await delivered(parent),
-      /Keep tasks in the order you will work on them \(iori plan move\); task numbers are stable IDs and do not change when tasks move\./u,
+      /Keep tasks in work order \(iori plan move; numbers never change\)\./u,
     );
 
     stage("目標と3つのタスクを登録した後に先頭と指定位置へ追加する");

@@ -12,11 +12,7 @@ import { monitorUsage } from "./usage.ts";
 // in definition.json.
 export const code: CliCode = {
   id: "antigravity",
-  teamRules: {
-    write: writeAntigravityTeamRules,
-    // Antigravity lists rules by path only once they exceed its token budget.
-    initialHook: { event: "SessionStart", format: "inject-steps" },
-  },
+  teamRules: { write: writeAntigravityTeamRules },
   worktreeContext: { hook: { event: "SessionStart", format: "inject-steps" } },
   // Later team input is pasted once the prompt enables bracketed paste.
   waitForBracketedPaste: true,

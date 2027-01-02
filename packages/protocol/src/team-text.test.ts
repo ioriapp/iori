@@ -2,47 +2,57 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   childHandoffText,
+  childTeamText,
   fixedTeamText,
   parentHandoffText,
   parentTeamText,
   teamCheckInNotice,
   teamOfficialNotice,
   teamStallNotice,
+  updateTeamCommandLocation,
 } from "./team-text.ts";
+
+const emptyTeam = {
+  name: "Development",
+  description: "",
+  instruction: "",
+  parent: { id: "parent", cli: "codex", model: "", tools: [], minimum: "" },
+  roles: [],
+};
+const emptyRole = {
+  id: "worker",
+  name: "Worker",
+  when: "",
+  candidates: [],
+  instruction: "",
+  request: "",
+  report: "",
+};
 
 test("親の固定指示は依頼の本文と添付、最新の1通と履歴、質問への回答を区別する", () => {
   const { parent } = fixedTeamText;
   assert.match(
     parent,
-    /scope and exclusions.*verification steps.*completion criteria.*body/,
+    /body states goal, scope, exclusions.*verification steps.*completion criteria/,
   );
   assert.match(parent, /--attach PATH.*--attach-title TITLE/);
+  assert.match(parent, /--continue body is self-contained/);
   assert.match(
     parent,
-    /--continue TASK_ID.*current requirements.*remaining work/,
+    /iori read CHILD_ID.*latest message.*attachments.*unanswered questions/,
   );
   assert.match(
     parent,
-    /iori read CHILD_ID.*latest message.*attachment list.*unanswered questions/,
+    /--list.*--after ID.*--message ID.*--attachment ID.*--lines A-B/,
   );
-  assert.match(
-    parent,
-    /--list.*--after ID.*--message ID.*--attachment ID.*--lines A-B.*--all/,
-  );
+  assert.doesNotMatch(parent, /--all/);
   assert.match(parent, /iori send CHILD_ID --kind answer \[--reply-to ID\]/);
 });
 
 test("親チームの固定指示はGoalを1〜2文に保ち、詳細な作業項目をPlanのタスクへ書くよう伝える", () => {
-  const text = parentTeamText({
-    name: "Development",
-    description: "",
-    instruction: "",
-    parent: { id: "parent", cli: "codex", model: "", tools: [], minimum: "" },
-    roles: [],
-  });
   assert.match(
-    text,
-    /write the goal and tasks with iori plan\. Keep the goal concise \(1-2 sentences summarizing the overall outcome\) and put detailed work items in plan tasks\./,
+    parentTeamText(emptyTeam),
+    /write a 1-2 sentence goal and detailed tasks with iori plan\./,
   );
 });
 
@@ -50,14 +60,55 @@ test("子の固定指示は報告に必要な根拠を求め、配送ファイ�
   const { child } = fixedTeamText;
   assert.match(
     child,
-    /iori report.*conclusion.*verification results.*evidence.*unverified.*risks.*decisions.*--attach PATH/,
+    /iori report.*--attach PATH.*conclusion.*verification results.*evidence.*unverified.*risks.*decisions/,
   );
   assert.match(child, /delivery files.*file-reading tool/);
   assert.match(
     child,
-    /this task.*iori read --list.*iori read --message ID.*iori read --attachment ID.*--lines A-B/,
+    /this task.*iori read --list.*--message ID.*--attachment ID.*--lines A-B/,
   );
   assert.doesNotMatch(child, /only for the parent/);
+});
+
+test("本文の渡し方のWindows向けの注意は、Windowsの親と子の固定指示だけに入る", () => {
+  assert.doesNotMatch(fixedTeamText.parent + fixedTeamText.child, /On Windows/);
+  for (const windows of [false, true]) {
+    const command = { directory: "/iori", windows };
+    for (const text of [
+      parentTeamText(emptyTeam, command),
+      childTeamText(emptyRole, command),
+    ])
+      assert.equal(text.includes("On Windows"), windows);
+  }
+});
+
+test("保存済みの指示の実行ファイルの場所は旧形式でも現行形式でも差し替わり、役割の文は残る", () => {
+  const legacy =
+    "Use iori first. Only if iori is not found, retry the same command using the executable path below instead of the word iori; keep its arguments. Linux bash/zsh/sh/fish: /old/iori. Do not stop at command not found.";
+  for (const windows of [false, true]) {
+    const current = childTeamText(emptyRole, { directory: "/new", windows });
+    for (const saved of [
+      current.replaceAll("/new", "/old"),
+      current.replace(/Use iori; .*?command not found\./u, legacy),
+    ]) {
+      assert.match(saved, /\/old/);
+      assert.equal(
+        updateTeamCommandLocation(`${saved}\nRole text`, "/new", windows),
+        `${current}\nRole text`,
+      );
+    }
+  }
+});
+
+test("常に注入する固定文はバイト数の上限を超えない", () => {
+  assert.ok(Buffer.byteLength(fixedTeamText.parent) <= 2600);
+  assert.ok(Buffer.byteLength(fixedTeamText.child) <= 1150);
+  // Windows adds the quoting note and three forms of the command path.
+  const command = { directory: "C:\\iori", windows: true };
+  const [parent] = parentTeamText(emptyTeam, command).split("\n\n");
+  const [child] = childTeamText(emptyRole, command).split("\n\n");
+  assert.ok(Buffer.byteLength(parent!) <= 2800);
+  assert.ok(Buffer.byteLength(child!) <= 1350);
 });
 
 test("5回連続の交代で各回の依頼と直近の報告だけを渡し、配送のバイト数が増えない", () => {

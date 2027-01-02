@@ -63,7 +63,6 @@ const responses = {
     hook_specific_output: { additional_context: text },
   }),
   stdout: (text) => text,
-  "cursor-context": (text) => ({ additional_context: text }),
 };
 async function readRole() {
   let claimed = false;

@@ -463,7 +463,7 @@ test("OpenCode 2の候補のEffortを子の起動設定へ渡す", (t) =>
     const { folder } = await client.request("folders.open", { path: dataRoot });
     assert.ok(
       instructions.some((text) =>
-        text.includes(`allocated ports ${folder.port}-${folder.port + 9} via`),
+        text.includes(`Worktree ports: ${folder.port}-${folder.port + 9} `),
       ),
     );
   }));

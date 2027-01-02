@@ -51,7 +51,7 @@ import {
 } from "../terminal/manager.ts";
 import { collectGit } from "../git-process.ts";
 import { copyDeliveryFile } from "../fs/delivery-file.ts";
-import { teamRequestPrompt, writeTeamRules } from "../cli/team-rules.ts";
+import { writeTeamRules } from "../cli/team-rules.ts";
 import { worktreeContextText } from "../cli/worktree-context.ts";
 import {
   childAfterExit,
@@ -1352,7 +1352,7 @@ export class TeamManager {
     candidate: Candidate | AssignedCandidate,
     instructionFile: string,
     instructions: string | ((directory: string) => string),
-    initial?: (directory: string, instruction: string) => Promise<string>,
+    initial?: (directory: string) => Promise<string>,
     preserveRoute = false,
     prepareOnly = !preserveRoute,
     restoreTerminalId?: string,
@@ -1382,10 +1382,7 @@ export class TeamManager {
       deliveryDirectory,
       instructions,
     );
-    const initialInput = await initial?.(
-      deliveryDirectory,
-      deliveredInstruction,
-    );
+    const initialInput = await initial?.(deliveryDirectory);
     const child = caller.child ? this.#children.get(caller.child) : undefined;
     const role = child?.roleId;
     const team = {
@@ -1669,17 +1666,13 @@ export class TeamManager {
           windows: process.platform === "win32",
         }),
       request &&
-        (async (directory, instruction) => {
+        (async (directory) => {
           const path = await copyDeliveryFile(
             request.file,
             directory,
             request.text,
           );
-          return teamRequestPrompt(
-            cliDefinitions.find((definition) => definition.id === parent.cli),
-            instruction,
-            path,
-          );
+          return `Read ${path} and follow its instructions.`;
         }),
     );
     options.teamId = team.id;

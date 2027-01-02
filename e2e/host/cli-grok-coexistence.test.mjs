@@ -10,17 +10,17 @@ import { runHostTest } from "../../verification/host/process.mjs";
 import { stopTerminalDaemon } from "../../verification/terminal/daemon-process.mjs";
 
 const version = "grok 2.0.15 (example, public 1.0.106) [unified]";
-const legacyVersion = "2026.04.01";
+const otherVersion = "2026.04.01";
 const reset = "2026-12-31T00:00:00Z";
 const home = (dataRoot) => join(dataRoot, "grok-home");
 const hookFile = (dataRoot) => join(home(dataRoot), "hooks", "iori.json");
 const prepareEnvironment = (dataRoot) => ({ GROK_HOME: home(dataRoot) });
 
-async function installLegacy(dataRoot) {
+async function installOther(dataRoot) {
   await writeFakeCli(
     join(dataRoot, "bin"),
     "cursor-agent",
-    `if (process.argv[2] === "--version") console.log(${JSON.stringify(legacyVersion)});\n`,
+    `if (process.argv[2] === "--version") console.log(${JSON.stringify(otherVersion)});\n`,
   );
 }
 
@@ -76,23 +76,20 @@ if (args[0] === "--version") {
 
 async function detected(client) {
   const { clis } = await client.request("cli.list");
-  return clis.filter(({ id }) => id === "cursor" || id === "grok");
+  return clis.filter(({ id }) => id === "grok");
 }
 
-test("旧 Cursor CLI だけの環境では Grok Build を表示しない", (t) =>
+test("Grok Build ではない cursor-agent だけの環境では Grok Build を表示しない", (t) =>
   runHostTest(
     t,
     async ({ client, dataRoot }) => {
-      await installLegacy(dataRoot);
-      assert.deepEqual(
-        (await detected(client)).map(({ id }) => id),
-        ["cursor"],
-      );
+      await installOther(dataRoot);
+      assert.deepEqual(await detected(client), []);
     },
     { prepareEnvironment },
   ));
 
-test("移行済み Cursor CLI は初回から Grok Build としてモデルと利用枠を取得し、旧版に戻すと再分類する", (t) =>
+test("Grok Build に移行済みの cursor-agent は初回からモデルと利用枠を取得し、別の CLI に置き換えると一覧から外れる", (t) =>
   runHostTest(
     t,
     async ({ client, dataRoot, stage }) => {
@@ -153,25 +150,22 @@ test("移行済み Cursor CLI は初回から Grok Build としてモデルと�
       ]);
       assert.deepEqual((await detected(client))[0].usage, refreshed.usage);
 
-      stage("旧 Cursor CLI に戻して一覧を取得する");
-      await installLegacy(dataRoot);
-      assert.deepEqual(
-        (await detected(client)).map(({ id }) => id),
-        ["cursor"],
-      );
+      stage("cursor-agent を別の CLI に置き換えて一覧を取得する");
+      await installOther(dataRoot);
+      assert.deepEqual(await detected(client), []);
     },
     { prepareEnvironment },
   ));
 
-test("Grok Build と旧 Cursor CLI が共存し、承認待ちと完了を知らせて同じ会話を再開する", (t) =>
+test("別の CLI の cursor-agent があっても grok コマンドの Grok Build を起動し、承認待ちと完了を知らせて同じ会話を再開する", (t) =>
   runHostTest(
     t,
     async ({ client, dataRoot, stage }) => {
-      await installLegacy(dataRoot);
+      await installOther(dataRoot);
       await installGrok(dataRoot);
       assert.deepEqual(
         (await detected(client)).map(({ id }) => id),
-        ["cursor", "grok"],
+        ["grok"],
       );
       const events = await client.events();
       await events.waitFor((event) => event.type === "snapshot");

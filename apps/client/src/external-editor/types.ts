@@ -2,7 +2,6 @@ export type ExternalEditorId =
   | "vscode"
   | "vscode-insiders"
   | "vscodium"
-  | "cursor"
   | "zed"
   | "sublime"
   | "intellij-idea"
@@ -49,7 +48,6 @@ export const sshEditorNames = [
   "VS Code",
   "VS Code Insiders",
   "VSCodium",
-  "Cursor",
   "Zed",
 ];
 export const localEditorNames = [

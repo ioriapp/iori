@@ -171,20 +171,59 @@ test(
 );
 
 test(
+  "保存済みの既定エディターが検出されなくても、設定を選び直せて、開くときは候補から選ぶ",
+  desktop,
+  async ({ page, registeredApp: app }) => {
+    // Older versions could save "cursor", which is no longer detected.
+    const installed = [{ ...code, id: "cursor", name: "Old Editor" }, sublime];
+    const requests = await desktopEditors(page, app, installed);
+    await app.open(page);
+    await openFolder(page, app);
+    const settings = button(page, "Settings");
+    const closeSettings = page
+      .getByRole("dialog", { name: "Settings" })
+      .getByRole("button", { name: "Close", exact: true });
+    const editor = page.getByRole("combobox", { name: "Default editor" });
+    await settings.click();
+    await editor.click();
+    await page.getByRole("option", { name: /Old Editor/ }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Saved" }).first(),
+    ).toBeVisible();
+    installed[0] = code;
+    await page.reload();
+    await row(page, app).click(right);
+    await expect(menu(page, direct)).toHaveCount(0);
+    await menu(page, choose).click();
+    const dialog = chooser(page);
+    await dialog.getByRole("radio", { name: "VS Code" }).check();
+    await dialog.getByRole("button", { name: "Open", exact: true }).click();
+    expect(await requests.next()).toMatchObject({ editorId: code.id });
+    await settings.click();
+    await expect(editor).toContainText("Default editor was not found.");
+    await editor.click();
+    await page
+      .getByRole("option", { name: "Automatic (ask every time)" })
+      .click();
+    await expect(editor).toContainText("Automatic (ask every time)");
+    await closeSettings.click();
+    await expect(editor).toBeHidden();
+  },
+);
+
+test(
   "エディターを選び直すとエラーが消え、対象がないときは設定を案内しない",
   desktop,
   async ({ page, registeredApp: app }) => {
     const requests = await desktopEditors(page, app, [
       code,
       sublime,
-      ...["Cursor", "Zed", "VS Code Insiders", "VSCodium", "WebStorm"].map(
-        (name) => ({
-          ...code,
-          name,
-          id: name,
-          path: `/opt/${name}`,
-        }),
-      ),
+      ...["Zed", "VS Code Insiders", "VSCodium", "WebStorm"].map((name) => ({
+        ...code,
+        name,
+        id: name,
+        path: `/opt/${name}`,
+      })),
     ]);
     await app.open(page);
     await openFolder(page, app);

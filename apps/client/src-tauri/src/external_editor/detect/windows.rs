@@ -17,7 +17,6 @@ const EDITORS: &[(&str, &str, &str)] = &[
         "Code - Insiders.exe",
     ),
     ("vscodium", "VSCodium", "VSCodium.exe"),
-    ("cursor", "Cursor", "Cursor.exe"),
     ("zed", "Zed", "Zed.exe"),
     ("sublime", "Sublime Text", "subl.exe"),
     ("sublime", "Sublime Text 3", "subl.exe"),

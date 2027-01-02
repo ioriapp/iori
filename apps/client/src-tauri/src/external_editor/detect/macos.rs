@@ -6,9 +6,6 @@ fn executable(id: &str) -> Option<(&'static str, &'static str)> {
         "com.microsoft.vscode" => ("vscode", "Resources/app/bin/code"),
         "com.microsoft.vscodeinsiders" => ("vscode-insiders", "Resources/app/bin/code-insiders"),
         "com.vscodium" | "com.vscodium.vscodium" => ("vscodium", "Resources/app/bin/codium"),
-        "com.todesktop.230313mzl4w4u92" | "com.cursor.cursor" => {
-            ("cursor", "Resources/app/bin/cursor")
-        }
         "dev.zed.zed" => ("zed", "MacOS/cli"),
         "com.sublimetext.3" | "com.sublimetext.4" => ("sublime", "SharedSupport/bin/subl"),
         "com.jetbrains.intellij" | "com.jetbrains.intellij.ce" => ("intellij-idea", "MacOS/idea"),
@@ -36,10 +33,7 @@ fn inspect(found: &mut Installations, app: &Path) -> Option<()> {
         .downcast::<CFString>()?;
     let id = id.to_string().to_ascii_lowercase();
     let (kind, executable) = executable(&id)?;
-    let mut path = app.join("Contents").join(executable);
-    if id == "com.todesktop.230313mzl4w4u92" && !path.exists() {
-        path.set_file_name("code");
-    }
+    let path = app.join("Contents").join(executable);
     if path.canonicalize().ok()?.starts_with(app) {
         found.add(kind, path);
     }

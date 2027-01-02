@@ -278,7 +278,7 @@ test("準備コマンドが終わってからworktreeでCLIを起動する", (t)
         join(teamFilesDirectory, "iori-worktree-ports.md"),
         "utf8",
       ),
-      new RegExp(`allocated ports ${port}-${port + 9} via`, "u"),
+      new RegExp(`Worktree ports: ${port}-${port + 9} `, "u"),
     );
     assert.equal(
       await readFile(join(teamFilesDirectory, delivered[0]), "utf8"),
@@ -287,7 +287,7 @@ test("準備コマンドが終わってからworktreeでCLIを起動する", (t)
   }));
 
 for (const setupWorktree of [false, true])
-  test(`${setupWorktree ? "worktree 作成時" : "通常起動時"}、依頼のないチームは親の最初の入力を待ち、配信フォルダーのルールと起動時 hook の指示設定を用意する`, (t) =>
+  test(`${setupWorktree ? "worktree 作成時" : "通常起動時"}、依頼のないチームは親の最初の入力を待ち、役割指示とポート案内を配信フォルダーのルールだけで渡す`, (t) =>
     runHostTest(t, async ({ client, dataRoot, stage }) => {
       const { path } = await repository(dataRoot);
       await writeFakeCli(
@@ -307,7 +307,7 @@ for (const setupWorktree of [false, true])
           received: text.includes("TEAM_CONTEXT"),
           roleHook: !!process.env.IORI_CLI_HOOK_INSTRUCTION_FILE,
           portHook: !!process.env.IORI_CLI_HOOK_ENV_CONTEXT,
-          ports: text.match(/allocated ports (\\d+-\\d+) via/u)?.[1]
+          ports: text.match(/Worktree ports: (\\d+-\\d+) /u)?.[1]
         }));
         process.argv.push("--no-ready");
         import(${JSON.stringify(new URL("../../verification/host/scripted-cli.mjs", import.meta.url).href)});
@@ -379,7 +379,7 @@ for (const setupWorktree of [false, true])
         {
           started: false,
           received: true,
-          roleHook: true,
+          roleHook: false,
           portHook: false,
           ports: await expectedRange(cwd),
         },
@@ -417,7 +417,7 @@ for (const setupWorktree of [false, true])
       assert.deepEqual(reply, {
         started: true,
         received: true,
-        roleHook: true,
+        roleHook: false,
         portHook: false,
         ports: await expectedRange(child.cwd),
       });
@@ -505,7 +505,7 @@ for (const skip of [false, true])
         const { appendFileSync, readFileSync } = process.getBuiltinModule("node:fs");
         const args = process.argv.slice(2);
         const log = ${JSON.stringify(log)};
-        const context = () => JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).instructions.map(path=>readFileSync(path, "utf8")).find(text=>text.startsWith("This worktree"));
+        const context = () => JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).instructions.map(path=>readFileSync(path, "utf8")).find(text=>text.startsWith("Worktree ports:"));
         if (args.includes("--version")) {
           console.log("opencode v2.4.4");
         } else if (args[0] === "api") {
@@ -572,7 +572,7 @@ for (const skip of [false, true])
       ).port;
       assert.match(
         created.context,
-        new RegExp(`allocated ports ${port}-${port + 9} via`, "u"),
+        new RegExp(`Worktree ports: ${port}-${port + 9} `, "u"),
       );
       assert.equal(launched.context, created.context);
       assert.equal(created.cwd, worktree.path);

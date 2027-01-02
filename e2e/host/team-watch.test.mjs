@@ -470,7 +470,7 @@ test("iori screenが見えている画面だけを返し別会話を拒み、int
   runHostTest(
     t,
     async ({ client, dataRoot, stage }) => {
-      for (const name of ["claude", "cursor-agent", "amp"]) {
+      for (const name of ["claude", "grok", "amp"]) {
         await writeFakeCli(join(dataRoot, "bin"), name, RAW_ECHO_CLI);
       }
       const parentCli = await registerWatchCli(
@@ -495,7 +495,7 @@ test("iori screenが見えている画面だけを返し別会話を拒み、int
           roles: [
             teamRole("worker", "Worker", watchCli),
             teamRole("claude", "ClaudeWorker", "claude"),
-            teamRole("cursor", "CursorWorker", "cursor"),
+            teamRole("grok", "GrokWorker", "grok"),
             teamRole("amp", "AmpWorker", "amp"),
           ],
         },
@@ -537,7 +537,7 @@ test("iori screenが見えている画面だけを返し別会話を拒み、int
       assert.notEqual(sendIndex, -1);
       assert.equal(
         instructionLines[sendIndex + 1],
-        "When iori says a child is not responding or asks you to check on it, read its screen with iori screen once and act: iori interrupt, iori stop, or delegate again with --continue. If the team allows parent input, iori input can answer its prompts. If it waits for an approval or confirmation you may not answer, tell the user instead of delegating again. Do not check the same child again until iori tells you.",
+        "If a child is not responding or iori asks you to check it, read iori screen CHILD_ID once and act: iori interrupt, iori stop, iori delegate --continue, iori input (if allowed). Tell the user if it awaits an approval you may not give. Do not recheck until iori tells you.",
       );
 
       const helpText = await parentCommand(
@@ -677,20 +677,20 @@ test("iori screenが見えている画面だけを返し別会話を拒み、int
 
       const cliChecks = [
         { role: "ClaudeWorker", expectedHex: "1b", expectedBody: "escape" },
-        { role: "CursorWorker", expectedHex: "03", expectedBody: "ctrl-c" },
+        { role: "GrokWorker", expectedHex: "03", expectedBody: "ctrl-c" },
         {
           role: "AmpWorker",
           expectedHex: "1b1b",
           expectedBody: "escape escape",
         },
         {
-          role: "CursorWorker",
+          role: "GrokWorker",
           override: {},
           expectedHex: "03",
           expectedBody: "ctrl-c",
         },
         {
-          role: "CursorWorker",
+          role: "GrokWorker",
           override: { interrupt: "esc" },
           expectedHex: "1b",
           expectedBody: "escape",
@@ -704,15 +704,15 @@ test("iori screenが見えている画面だけを返し別会話を拒み、int
               : "上書きでキーが未指定なら同梱定義の Ctrl+C を送る",
           );
           const saved = await client.request("cli.definition.save", {
-            cliId: "cursor",
+            cliId: "grok",
             definition: JSON.stringify({
-              id: "cursor",
-              name: "Cursor",
-              command: "cursor-agent",
+              id: "grok",
+              name: "Grok Build",
+              command: "grok",
               launch: check.override,
             }),
           });
-          assert.equal(saved.cliId, "cursor");
+          assert.equal(saved.cliId, "grok");
         }
         const child = await delegateChild(
           parent1,

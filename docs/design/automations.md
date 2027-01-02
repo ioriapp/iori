@@ -2,11 +2,11 @@
 
 Automationsは、保存した指示を、決まった時刻、LAN内から届いたWebhook、Issueに付いたlabelを契機にAgentへ渡して動かす機能である。この文書は、Automationsの項目・予定・Webhook・Issue・実行と履歴・画面を作る・変える時に読む。時刻以外の契機を足す時も、同じ自動化と実行の記録へ流す。
 
-名前は、Codex・Cursor・GitHub Copilot・Devin・OpenHandsが同じ機能に使う「Automations」に合わせる。
+名前は、Codex・GitHub Copilot・Devin・OpenHandsが同じ機能に使う「Automations」に合わせる。
 
 ## 立ち位置
 
-時刻・Webhook・Gitの出来事でAgentを起こす機能は、Claude Code Routines・Cursor Automations・Grok Bot・Devinなどが提供元のクラウドで提供している。ioriは、同じことを**ユーザー自身の環境（手元のリポジトリ・toolchain・LANの機器）で、公式のCLIとユーザー自身の契約で、好きなCLIやチームを組んで**行い、**始まった仕事を普段の画面でそのまま引き継げる**ようにする。
+時刻・Webhook・Gitの出来事でAgentを起こす機能は、Claude Code Routines・Grok Bot・Devinなどが提供元のクラウドで提供している。ioriは、同じことを**ユーザー自身の環境（手元のリポジトリ・toolchain・LANの機器）で、公式のCLIとユーザー自身の契約で、好きなCLIやチームを組んで**行い、**始まった仕事を普段の画面でそのまま引き継げる**ようにする。
 
 - 軸は開発と運用のAgentである（Issueの仕分け、CIの失敗の調査、PRのレビュー、監視の警報の切り分け、ホームラボの定期の点検など）。
 - メール・チャット・予定などの連携はioriで作らない。n8n・Home Assistant・cron・自作のスクリプトなど既存の道具からWebhookで呼べるようにし、秘書的な使い方や思いがけない使い方はユーザーが組む。
@@ -43,14 +43,14 @@ Automationsは、保存した指示を、決まった時刻、LAN内から届い
 
 予定の時刻が来たら、Hostは実行の記録を作り、選んだフォルダーで新しいCLIの会話（チームなら親の会話）を起動して指示を送る。起動した会話は、ユーザーが自分で開いた会話と同じくサイドバー・タブ・Boardに並び、CLI自身の画面で続けて操作できる。承認・質問待ちはAttentionと通知に、完了は各行の状態と通知に反映する。ioriは承認を代行しない。承認で止めたくない時は、ユーザーが許可でそのCLIの全許可のモードを選ぶ。
 
-- 指示の正本はHostの保存先に回ごとのファイルとして置く。CLIにはチームと同じ配送用のコピーを作り（LinuxはHostの保存先の `team-deliveries/`、Windowsはセッション用の一時領域）、「Read 〈ファイル〉 and follow its instructions.」の1行でコピーの場所を送る。単独CLIにもコピーのフォルダーをチームと同じCLI定義の方法で渡し、読むための承認で止まらないようにする。許可でCodexのread-onlyを選んだ時は、`iori` のコマンドの通信フォルダーにだけ書けるようにする（[子の起動と作業場所](linked-agents.md#子の起動と作業場所)）。それ以外の許可・sandbox・ネットワークは変えない。コピーはTerminalを閉じる時に回収し、Host本体だけの再起動では残す。チームの親には、チームの指示を読ませた後にこのファイルを読ませる。複数行・引用符・タブを含む指示がOSのシェルで崩れないようにするためである。
+- 指示の正本はHostの保存先に回ごとのファイルとして置く。CLIにはチームと同じ配送用のコピーを作り（LinuxはHostの保存先の `team-deliveries/`、Windowsはセッション用の一時領域）、「Read 〈ファイル〉 and follow its instructions.」の1行でコピーの場所を送る。単独CLIにもコピーのフォルダーをチームと同じCLI定義の方法で渡し、読むための承認で止まらないようにする。許可でCodexのread-onlyを選んだ時は、`iori` のコマンドの通信フォルダーにだけ書けるようにする（[子の起動と作業場所](linked-agents.md#子の起動と作業場所)）。それ以外の許可・sandbox・ネットワークは変えない。コピーはTerminalを閉じる時に回収し、Host本体だけの再起動では残す。チームの親には、役割の指示を配信する経路を持たないCLIに限り、チームの指示を読ませた後にこのファイルを読ませる。複数行・引用符・タブを含む指示がOSのシェルで崩れないようにするためである。
 - 同じ自動化の前回の会話が作業中の間に次の時刻やWebhookが来たら、その回は飛ばし、履歴に理由を残す。「今すぐ実行」は前回が作業中でも起動する。
 - Hostが止まっていた・マシンが眠っていた間に過ぎた予定は、Hostが動き出した時に見つける。「最新の1回のみ実行する」なら、過ぎた予定のうち最も新しい1回だけを実行し、それより古い回は飛ばした回として記録する。「記録のみ」なら全てを飛ばした回として記録する。どちらも、過ぎた回をまとめて実行しない。
 - 起動の途中でHostが止まり、起動したか分からない回は、自動でやり直さない。
 
 ## Webhook
 
-Webhookで実行する自動化は、LAN内の道具（Home Assistant、n8n、Forgejo・GiteaのWebhook、Alertmanager、cron、自作のスクリプトなど）からHTTPで起動できる。形は、Claude Code Routines・Cursor Automations・Grok Bot・OpenClawの受け口に合わせる。
+Webhookで実行する自動化は、LAN内の道具（Home Assistant、n8n、Forgejo・GiteaのWebhook、Alertmanager、cron、自作のスクリプトなど）からHTTPで起動できる。形は、Claude Code Routines・Grok Bot・OpenClawの受け口に合わせる。
 
 - **受け口**: `POST http://<Hostのアドレス>:<port>/hooks/<自動化のID>`。portはHostの待受（[技術設計](../architecture.md#通信)）と同じ番号のTCPを使う。Hostは、Webhookで実行する自動化がある間だけ待ち受け、全てが「このマシンだけ」の時はloopbackだけで待ち受ける。
 - **認証**: 自動化ごとのトークンを `Authorization: Bearer <token>` で送る。トークンは、Webhookを有効にした自動化を初めて保存した時にHostが作る（32バイトの乱数）。WebhookをOFFにしても残し、ONに戻した時は同じトークンで受ける（OFFの間はURLが`404`を返す）。「トークンを再生成」で作り直すと、前のトークンはすぐ使えなくなる。方式名 `Bearer` の大文字・小文字は区別しない（HTTPの決まり）。URLのクエリのトークンは受け付けない。
@@ -63,7 +63,7 @@ Webhookで実行する自動化は、LAN内の道具（Home Assistant、n8n、Fo
 
 ## Issue
 
-Issueで実行する自動化は、フォルダーのリポジトリのIssue（GitHub・Forgejo・Gitea。[Forgeとの連携](forge.md#対象のリポジトリ)のIssueの対象と同じリポジトリ）に、決めたlabel（例 `agent-ready`）を付けると、そのIssueの作業を始める。形は、OpenHandsのIssue resolver（`fix-me`）、Claude CodeのGitHub Actions、Cursor Automationsのlabelの契機に合わせる。成果はPull requestで、mergeは人が行う。
+Issueで実行する自動化は、フォルダーのリポジトリのIssue（GitHub・Forgejo・Gitea。[Forgeとの連携](forge.md#対象のリポジトリ)のIssueの対象と同じリポジトリ）に、決めたlabel（例 `agent-ready`）を付けると、そのIssueの作業を始める。形は、OpenHandsのIssue resolver（`fix-me`）やClaude CodeのGitHub Actionsに合わせる。成果はPull requestで、mergeは人が行う。
 
 - **見に行く**: Hostが1分ごとに、そのlabelの付いたOpenのIssueを読み込む。HostはインターネットからWebhookを受けないので、Relayが無くてもGitHubで動く。認証は[連携](forge.md#連携の設定)のものを使う。自動化が無効の間は見に行かない。Issueから実行する自動化を保存した時は、次の回を待たずにすぐ見に行く。読み込めない時は、Issueの節に理由を表示し（[Forgeの失敗の表示方法](forge.md#失敗の表示方法)と同じ理由。フォルダーのリポジトリにリモートが無い時は「このフォルダーのリポジトリにはリモートがありません。」）、次の回で読み込めれば非表示にする。
 - **拾うラベル**: Issueの出来事の記録で、そのlabelを最後に付けた人と時刻を確かめる。付けた人が、このHostがそのリポジトリを読むアカウント（GitHubは `gh` のアカウント、Forgejo・Giteaはトークンの持ち主）の時だけ拾う。Issueのテンプレートなどで外の人が付けたlabelでは動かない。Issueで実行するようにした後（自動化を有効に戻した時や、有効のまま対象フォルダー・リモート・labelを変えた時はその後）に付いたラベルだけを拾い、それより前から付いていたlabelでは動かない。Hostが止まっていた間に付いたラベルは、動き出した後の最初の回で拾う。

@@ -1388,6 +1388,7 @@ test(
       "c.txt": "Third\n",
     });
     await openReading(page, app, false, "git");
+    await expect(diffFile(page, "b.txt").getByText("Second")).toBeInViewport();
     await change(page, "c.txt").click();
     const last = diffFile(page, "c.txt");
     await expect(last.getByText("Third")).toBeInViewport();

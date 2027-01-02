@@ -342,11 +342,12 @@ test("Issueの準備失敗後にデーモンを再起動しても親にチーム
     });
     const terminal = await client.terminal(run.terminalId);
     const output = await terminal.output("ACTOR_PROMPT:");
-    const match =
-      /ACTOR_INPUT:"Read (.+?) and follow its instructions\. Then read (.+?) and follow its instructions\."/u.exec(
-        plainOutput(output),
-      );
-    assert.ok(match);
-    assert.match(await readFile(match[1], "utf8"), /Original instructions\./u);
-    assert.match(await readFile(match[2], "utf8"), /Work on issue #1\./u);
+    const text = plainOutput(output);
+    assert.equal(text.split("ACTOR_INSTRUCTIONS:").length - 1, 1);
+    assert.match(text, /ACTOR_INSTRUCTIONS:.*Original instructions\./u);
+    assert.equal(text.split("ACTOR_INPUT:").length - 1, 1);
+    const request =
+      /ACTOR_INPUT:"Read (\S+) and follow its instructions\."/u.exec(text);
+    assert.ok(request);
+    assert.match(await readFile(request[1], "utf8"), /Work on issue #1\./u);
   }));

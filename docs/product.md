@@ -15,7 +15,7 @@ Clientの「設定」→「モバイルとWebUI」で登録済みのHostを選�
 
 Tailscale Serveの転送先はWebUIと同じマシンの `127.0.0.1:<port>` に限る。ClientからのServe設定の参照は読み取り専用とする。「自分のHTTPS URL」では、リバースプロキシがWebUIと「同じマシン」（既定）なら `127.0.0.1:<port>`、「別のマシン」なら `0.0.0.0:<port>` でWebUIが接続を待ち受ける。「別のマシン」は信頼できるLANまたはVPN内で使い、ファイアウォールでプロキシからの接続だけを許可する。どちらのアクセス方法でも、Funnelによる公開を検出した場合は導入と招待を拒否する。
 
-AgentはClaude Code・Codex・Pi・OpenCode・Cursor CLI・Antigravity CLI・Grok Buildの7つに正式対応し、他のCLIもHostに入っていれば起動でき、値で書いた定義ファイルで足せる。どのCLIもCLI自身の画面（PTY）で使え、チームを含むioriの主な機能を使える。出せないのは、CLIが外へ出さない値（トークン数の集計など）だけである。Clientや `iori-web` からHostにはLAN・VPN経由で接続し、直接接続できないときはユーザーが用意したRelayを使える。ブラウザから `iori-web` への接続にはRelayを使えない。複数Hostを同時に使える。
+AgentはClaude Code・Codex・Pi・OpenCode・Antigravity CLI・Grok Buildの6つに正式対応し、他のCLIもHostに入っていれば起動でき、値で書いた定義ファイルで足せる。どのCLIもCLI自身の画面（PTY）で使え、チームを含むioriの主な機能を使える。出せないのは、CLIが外へ出さない値（トークン数の集計など）だけである。Clientや `iori-web` からHostにはLAN・VPN経由で接続し、直接接続できないときはユーザーが用意したRelayを使える。ブラウザから `iori-web` への接続にはRelayを使えない。複数Hostを同時に使える。
 
 既存CLIの認証・契約・設定・Skill・hooks・MCP・sandboxを尊重する。iori専用のCLI環境への移行や、使わないCLIの導入を求めない。CLIが持つモデル・許可モード・ツール・コマンドは、その名前と意味で扱う。
 

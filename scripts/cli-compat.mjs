@@ -30,7 +30,6 @@ const preferredOrder = [
   "pi",
   "opencode",
   "omp",
-  "cursor",
   "antigravity",
   "muse-code",
 ];

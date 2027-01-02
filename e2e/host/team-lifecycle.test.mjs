@@ -1879,7 +1879,7 @@ if (args.includes("--version")) {
     );
     assert.ok(resumed.args.includes("--standalone"));
     const prompt = resumed.args[resumed.args.indexOf("--prompt") + 1];
-    assert.match(prompt, /Read .+ and follow its instructions\./u);
+    assert.doesNotMatch(prompt, /Read .+ and follow its instructions\./u);
     assert.match(
       prompt,
       /The original request and previous parent messages are now available at/u,

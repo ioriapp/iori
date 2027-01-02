@@ -153,10 +153,6 @@ export async function buildCliLaunch(
   const persistentRules = team?.instructionFile ? teamRules : undefined;
   if (team && persistentRules)
     await writeTeamRules(persistentRules, team, text);
-  const rulesHook =
-    activeHooks &&
-    (team?.resume ? persistentRules?.resumeHook : persistentRules?.initialHook);
-
   const channel =
     typeof worktreeContext === "object"
       ? worktreeContext
@@ -257,19 +253,6 @@ export async function buildCliLaunch(
             ...(hook && {
               IORI_CLI_HOOK_ENV_EVENT: hook.event,
               IORI_CLI_HOOK_ENV_FORMAT: hook.format,
-            }),
-          }
-        : {}),
-      ...(rulesHook && team
-        ? {
-            IORI_CLI_HOOK_INSTRUCTION_FILE: team.instructionFile,
-            IORI_CLI_HOOK_INSTRUCTION_CLI: cli.id,
-            IORI_CLI_HOOK_INSTRUCTION_EVENT: rulesHook.event,
-            IORI_CLI_HOOK_INSTRUCTION_FORMAT: rulesHook.format,
-            ...(!team.resume && {
-              IORI_CLI_HOOK_INSTRUCTION_ONCE: instructionOncePath(
-                team.teamFilesDirectory,
-              ),
             }),
           }
         : {}),

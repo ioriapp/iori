@@ -6,7 +6,6 @@ fn launchers(kind: &str) -> &'static [&'static str] {
         "vscode" => &["code", "com.visualstudio.code"],
         "vscode-insiders" => &["code-insiders", "com.visualstudio.code-insiders"],
         "vscodium" => &["codium", "vscodium", "com.vscodium.codium"],
-        "cursor" => &["cursor", "Cursor", "com.cursor.Cursor"],
         "zed" => &["zeditor", "zed", "dev.zed.Zed"],
         "sublime" => &[
             "subl",
@@ -171,7 +170,6 @@ mod tests {
             "code",
             "code-insiders",
             "codium",
-            "cursor",
             "zed",
             "zeditor",
             "subl",
@@ -196,7 +194,6 @@ mod tests {
             editors.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
             [
                 "CLion",
-                "Cursor",
                 "GoLand",
                 "IntelliJ IDEA",
                 "PhpStorm",
@@ -220,18 +217,17 @@ mod tests {
                 .map(|e| (e.kind.as_str(), e.ssh_extension_name.as_deref()))
                 .collect::<Vec<_>>(),
             [
-                ("cursor", Some("Anysphere Remote - SSH")),
                 ("vscode", Some("Remote - SSH")),
                 ("vscode-insiders", Some("Remote - SSH")),
                 ("vscodium", Some("Open Remote - SSH")),
                 ("zed", None)
             ]
         );
-        assert!(editors[3].path.ends_with("/idea"));
-        assert_eq!(editors[14].id, "zed");
-        assert!(editors[14].path.ends_with("/bin/zeditor"));
-        assert!(editors[15].id.starts_with("zed:"));
-        assert!(editors[15].path.ends_with("/local/bin/zed"));
+        assert!(editors[2].path.ends_with("/idea"));
+        assert_eq!(editors[13].id, "zed");
+        assert!(editors[13].path.ends_with("/bin/zeditor"));
+        assert!(editors[14].id.starts_with("zed:"));
+        assert!(editors[14].path.ends_with("/local/bin/zed"));
     }
 
     #[test]
@@ -276,21 +272,17 @@ mod tests {
     }
 
     #[test]
-    fn rejects_zfs_agent_and_working_directory_launchers() {
+    fn rejects_zfs_and_working_directory_launchers() {
         let dir = tempdir().unwrap();
         let root = dir.path();
-        for folder in ["sbin", "zfs", "cursor-agent", "grok", "cwd", "bin"] {
+        for folder in ["sbin", "zfs", "cwd", "bin"] {
             fs::create_dir(root.join(folder)).unwrap();
         }
         executable(&root.join("sbin/zed"));
         executable(&root.join("zfs/zed"));
-        executable(&root.join("cursor-agent/cursor-agent"));
-        executable(&root.join("grok/grok"));
         executable(&root.join("cwd/code"));
         symlink("../sbin/zed", root.join("bin/zed")).unwrap();
         symlink("../zfs/zed", root.join("bin/zeditor")).unwrap();
-        symlink("../cursor-agent/cursor-agent", root.join("bin/cursor")).unwrap();
-        symlink("../grok/grok", root.join("bin/Cursor")).unwrap();
         let mut found = Installations::default();
         scan(
             &mut found,

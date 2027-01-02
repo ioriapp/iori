@@ -142,7 +142,7 @@ test("フォルダーを削除した自動化を無効にし、名前を変え�
 
 test("一回の予定の新規作成と変更では過去の日時を区別して拒否する", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
-    const definition = automationDefinition("cursor", dataRoot);
+    const definition = automationDefinition("grok", dataRoot);
     const past = {
       ...definition,
       schedule: { kind: "once", at: Date.now() - 1000 },
@@ -162,7 +162,7 @@ test("一回の予定の新規作成と変更では過去の日時を区別し�
 
 test("存在しないフォルダー・Issueの非Gitフォルダーは保存できない", (t) =>
   runHostTest(t, async ({ client, dataRoot }) => {
-    const definition = automationDefinition("cursor", dataRoot);
+    const definition = automationDefinition("grok", dataRoot);
     for (const changes of [
       { cwd: join(dataRoot, "missing") },
       { issue: { label: "ready" } },
@@ -392,7 +392,7 @@ test("受信ファイルを消せない自動化は、原因を解消してか�
 
 test("期限を過ぎた自動化のCLI調査を待たず接続でき、同じコマンドの調査を共有する", (t) =>
   runHostTest(t, async ({ client, dataRoot, restart, stage }) => {
-    const definition = automationDefinition("cursor", dataRoot, {
+    const definition = automationDefinition("grok", dataRoot, {
       schedule: { kind: "once", at: Date.now() + 86400000 },
     });
     const { automation } = await client.request("automation.save", {
@@ -414,7 +414,7 @@ import {connect} from "node:net";
 import {appendFileSync} from "node:fs";
 if(process.argv[2]==="--version"){
   appendFileSync(${JSON.stringify(log)},"probe\\n");
-  connect(${hold.port},"127.0.0.1").on("end",()=>console.log("2026.04.01")).on("error",()=>console.log("2026.04.01")).resume();
+  connect(${hold.port},"127.0.0.1").on("end",()=>console.log("grok 2.0.15 (example, public 1.0.106) [unified]")).on("error",()=>console.log("grok 2.0.15 (example, public 1.0.106) [unified]")).resume();
 }else process.stdin.resume();
 `,
           );
@@ -441,10 +441,8 @@ if(process.argv[2]==="--version"){
     await launchedRun(client, automation.id);
     const { clis } = await client.request("cli.list");
     assert.deepEqual(
-      clis
-        .filter((item) => ["cursor", "grok"].includes(item.id))
-        .map((item) => item.id),
-      ["cursor"],
+      clis.filter((item) => item.id === "grok").map((item) => item.version),
+      ["2.0.15"],
     );
     assert.equal(await readFile(log, "utf8"), "probe\n");
   }));

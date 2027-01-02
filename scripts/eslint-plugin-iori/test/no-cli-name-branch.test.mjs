@@ -24,11 +24,7 @@ ruleTester.run("no-cli-name-branch", rule, {
       filename: "/repo/apps/client/src/session.tsx",
     },
     {
-      code: 'const area = 2 * Math.PI * r; page.cursor; el.style.cursor = "grabbing";',
-      filename: "/repo/apps/host/src/session.ts",
-    },
-    {
-      code: "const page = { cursor: next };",
+      code: "const area = 2 * Math.PI * r;",
       filename: "/repo/apps/host/src/session.ts",
     },
     {

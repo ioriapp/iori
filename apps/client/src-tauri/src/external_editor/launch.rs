@@ -175,7 +175,7 @@ pub(super) fn arguments(
         return Err(invalid_path());
     }
     match kind {
-        "vscode" | "vscode-insiders" | "vscodium" | "cursor" => {
+        "vscode" | "vscode-insiders" | "vscodium" => {
             let mut args = Vec::new();
             let position = line.map(|n| (n, col)).or_else(|| {
                 request
@@ -238,7 +238,6 @@ fn only_windows_console_wrappers_hide_the_console() {
     }
     for path in [
         "Code.exe",
-        "Cursor.exe",
         r"C:\Zed\Zed.exe",
         "idea64.exe",
         "sublime_text.exe",
